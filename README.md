@@ -97,6 +97,19 @@ Handouts, student uploads and feedback files are stored in Postgres (`bytea`): 4
 - **Data access layer** (`src/server/dal.ts`, `context.ts`): reads the signed session cookie, then re-loads the user from the database on every request (disabled users lose access immediately). `src/proxy.ts` does only optimistic redirects from the cookie; it is not a security boundary.
 - **Database:** Postgres via Drizzle ORM and the `postgres` driver (`src/db/*`), with `prepare: false` so pooled (PgBouncer-style) URLs work. Schema in `src/db/schema.ts`, SQL migrations in `drizzle/`. The curriculum is written atomically by `src/db/curriculum-writer.ts`.
 - **Health check:** `GET /api/health` returns `{ ok, db, latencyMs }` after a `select 1` with a 3-second timeout; 503 when the database is unreachable. It reveals nothing else.
+- **Agents** (`src/domain/agents/*`, `src/services/agents/*`): an admin-only Super Agent that delegates to sub-agents, with provider failover, XP/levels and persistent memory. See [Agents](#agents-super-agent-ecosystem).
+
+## Agents (Super Agent ecosystem)
+
+Admins can chat with a **Super Agent** at `/admin/agents`. It plans the work and may delegate to specialist sub-agents, which it can also create itself.
+
+- **Hierarchy.** One root (the Super Agent) with child agents in a tree. You talk only to the root; agents talk only to their direct parent or child, never to siblings. Delegation answers come back to the parent for one synthesis step.
+- **Failover.** Each agent prefers one provider (Anthropic, OpenAI or DeepSeek). If it is out of credit, over a spend cap, overloaded or down, the router tries the next provider (order: `AGENTS_PROVIDER_ORDER`). Out-of-credit providers are skipped for an hour and shown as exhausted on the page.
+- **XP, levels and slots.** Agents earn XP for finished tasks, successful delegations, surviving a failover, lessons and adopted repos. Levels (max 20) unlock more child slots, so a busy, useful agent can grow a bigger team, up to `AGENTS_MAX_TOTAL` agents overall.
+- **Memory.** Agents store facts, episodes and lessons, and recall the most relevant ones (by importance, recency and keyword overlap) on each turn. Do not paste personal data about students or teachers into the chat; it is kept as memory.
+- **Weekly job.** `npm run agents:weekly` (GitHub Actions: `.github/workflows/weekly-trending.yml`, Sundays 09:00 UTC, or run it manually) finds the most-starred new GitHub repository not adopted yet. The Research Scout agent reads its README, writes a summary and ideas for this project, and keeps them as lessons. Use `-- --dry-run` to only see which repo would be picked. The repository owner must add the `DATABASE_URL` and provider API keys as Actions secrets.
+- **Configuration.** Optional variables in `.env.example` (provider keys, `*_MODEL_STRONG`/`*_MODEL_FAST`, `AGENTS_PROVIDER_ORDER`, `AGENTS_MAX_TOTAL`, `AGENTS_FAKE_PROVIDER`, `GITHUB_TOKEN`). The default model names are unverified; override them if a provider rejects one. `AGENTS_FAKE_PROVIDER=1` replaces all real calls with deterministic fakes (tests, demos).
+- **Cost and safety.** Admin only. Every turn has hard limits (at most 12 model calls, depth 3, a 50 second deadline) and cuts itself short instead of looping. Model output is validated before it is acted on, child answers and fetched READMEs are treated as untrusted data (they are passed inside delimited blocks the model is told never to obey, and nothing in them is executed or fetched), and API keys and the GitHub token are never logged or shown in errors. Chat messages are audited by length only, not content.
 
 ## Testing
 

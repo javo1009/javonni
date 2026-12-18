@@ -1,0 +1,207 @@
+import { alias } from "drizzle-orm/pg-core";
+import { count, desc, eq, ne, sql } from "drizzle-orm";
+import { adoptedRepos, agentMemories, agentMessages, agentProviderState, agents, auditLog } from "@/db/schema";
+import * as failover from "@/domain/agents/failover";
+import * as gamification from "@/domain/agents/gamification";
+import {
+  DEFAULT_LIMITS,
+  PROVIDERS,
+  type ProviderId,
+  type TurnLimits,
+} from "@/domain/agents/types";
+import { assertAdmin } from "@/services/admin";
+import { NotFoundError, ValidationError, type Actor, type Db } from "@/services/types";
+import type {
+  AdoptedRepoView,
+  AgentMemoryView,
+  AgentsOverview,
+  AgentView,
+  ChatResult,
+  MessageView,
+  ProviderView,
+} from "./api-types";
+import { createProviders } from "./providers";
+import { createRouter } from "./router";
+import { runTurn, type RuntimeDeps } from "./runtime";
+import { createDbStore } from "./store";
+
+// Public, admin-only service API for the agent ecosystem. Every function authorizes
+// the actor itself; nothing here is reachable by teachers or students.
+
+type Env = Record<string, string | undefined>;
+
+export const MAX_MESSAGE_CHARS = 4000;
+const OVERVIEW_MESSAGES = 30;
+const OVERVIEW_REPOS = 20;
+
+/** Wire the DB store, the providers selected by `env`, and the failover router. */
+export function createRuntimeDeps(db: Db, env: Env = process.env): RuntimeDeps {
+  const store = createDbStore(db);
+  const providers = createProviders(env);
+  const router = createRouter({
+    providers,
+    store,
+    order: failover.parseProviderOrder(env.AGENTS_PROVIDER_ORDER),
+  });
+  const limits: Partial<TurnLimits> = {};
+  const rawMax = env.AGENTS_MAX_TOTAL?.trim();
+  if (rawMax && /^\d+$/.test(rawMax)) {
+    const n = Number(rawMax);
+    if (n >= 1) limits.maxTotalAgents = n;
+  }
+  return { store, router, limits };
+}
+
+/** One admin message to the Super Agent. The message text is never written to the audit log. */
+export async function chat(
+  db: Db,
+  actor: Actor,
+  message: string,
+  deps?: RuntimeDeps,
+): Promise<ChatResult> {
+  assertAdmin(actor);
+  const text = (message ?? "").trim();
+  if (text.length < 1 || text.length > MAX_MESSAGE_CHARS)
+    throw new ValidationError(`Message must be 1 to ${MAX_MESSAGE_CHARS} characters.`);
+  await db.insert(auditLog).values({
+    actorId: actor.id,
+    action: "agents.chat",
+    entity: "agent",
+    entityId: null,
+    meta: { chars: text.length },
+  });
+  return runTurn(deps ?? createRuntimeDeps(db), text);
+}
+
+const isDeps = (v: unknown): v is RuntimeDeps =>
+  typeof v === "object" && v !== null && "store" in v && "router" in v;
+
+export async function getOverview(
+  db: Db,
+  actor: Actor,
+  deps?: RuntimeDeps | { env?: Env },
+): Promise<AgentsOverview> {
+  assertAdmin(actor);
+  const env: Env = (!isDeps(deps) && deps?.env) || process.env;
+  const limits: TurnLimits = { ...DEFAULT_LIMITS, ...(isDeps(deps) ? deps.limits : undefined) };
+  const now = (isDeps(deps) && deps.now ? deps.now() : new Date());
+
+  const store = isDeps(deps) ? deps.store : createDbStore(db);
+  await store.ensureSuperAgent();
+
+  const rows = await db
+    .select()
+    .from(agents)
+    .where(ne(agents.status, "retired"))
+    .orderBy(agents.depth, agents.createdAt, agents.name);
+
+  const memCounts = await db
+    .select({ agentId: agentMemories.agentId, n: count() })
+    .from(agentMemories)
+    .groupBy(agentMemories.agentId);
+  const memoryCount = new Map(memCounts.map((r) => [r.agentId, r.n]));
+  const childCount = new Map<string, number>();
+  for (const r of rows)
+    if (r.parentId) childCount.set(r.parentId, (childCount.get(r.parentId) ?? 0) + 1);
+
+  const agentViews: AgentView[] = rows.map((r) => {
+    const node = {
+      id: r.id,
+      parentId: r.parentId,
+      name: r.name,
+      role: r.role,
+      preferredProvider: r.preferredProvider,
+      level: r.level,
+      xp: r.xp,
+      depth: r.depth,
+      status: r.status,
+    };
+    const p = gamification.progressInLevel(r.xp);
+    return {
+      ...node,
+      xpIntoLevel: p.xpIntoLevel,
+      xpForNextLevel: p.xpForNextLevel,
+      slots: gamification.slotsFor(node, limits),
+      children: childCount.get(r.id) ?? 0,
+      memoryCount: memoryCount.get(r.id) ?? 0,
+    };
+  });
+
+  const stateRows = await db.select().from(agentProviderState);
+  const stored = new Map<ProviderId, (typeof stateRows)[number]>(stateRows.map((s) => [s.provider, s]));
+  const configured = new Map(createProviders(env).map((p) => [p.id, p.isConfigured()]));
+  const providers: ProviderView[] = PROVIDERS.map((id) => {
+    const s = stored.get(id);
+    const active = s && s.exhaustedUntil.getTime() > now.getTime();
+    return {
+      id,
+      configured: configured.get(id) ?? false,
+      exhaustedUntil: active ? s.exhaustedUntil.toISOString() : null,
+      reason: active ? s.reason : null,
+    };
+  });
+
+  const from = alias(agents, "from_agent");
+  const to = alias(agents, "to_agent");
+  const msgRows = await db
+    .select({
+      id: agentMessages.id,
+      fromName: from.name,
+      toName: to.name,
+      content: agentMessages.content,
+      provider: agentMessages.provider,
+      createdAt: agentMessages.createdAt,
+    })
+    .from(agentMessages)
+    .leftJoin(from, eq(agentMessages.fromAgentId, from.id))
+    .leftJoin(to, eq(agentMessages.toAgentId, to.id))
+    .orderBy(desc(agentMessages.createdAt), desc(agentMessages.id))
+    .limit(OVERVIEW_MESSAGES);
+  const recentMessages: MessageView[] = msgRows.map((m) => ({
+    id: m.id,
+    fromName: m.fromName,
+    toName: m.toName,
+    content: m.content,
+    provider: m.provider,
+    createdAt: m.createdAt.toISOString(),
+  }));
+
+  const repoRows = await db
+    .select()
+    .from(adoptedRepos)
+    .orderBy(desc(adoptedRepos.adoptedAt), sql`${adoptedRepos.id} desc`)
+    .limit(OVERVIEW_REPOS);
+  const adopted: AdoptedRepoView[] = repoRows.map((r) => ({
+    fullName: r.fullName,
+    url: r.url,
+    stars: r.stars,
+    summary: r.summary,
+    adoptedAt: r.adoptedAt.toISOString(),
+  }));
+
+  return { agents: agentViews, providers, recentMessages, adopted };
+}
+
+export async function getAgentMemories(
+  db: Db,
+  actor: Actor,
+  agentId: string,
+  limit = 50,
+): Promise<AgentMemoryView[]> {
+  assertAdmin(actor);
+  const store = createDbStore(db);
+  // A malformed id would be a Postgres error, not "not found".
+  const agent = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(agentId)
+    ? await store.getAgent(agentId)
+    : null;
+  if (!agent) throw new NotFoundError("Agent not found.");
+  const safeLimit = Math.min(Math.max(Math.floor(limit) || 50, 1), 200);
+  const items = await store.listMemories(agentId, safeLimit);
+  return items.map((m) => ({
+    kind: m.kind,
+    content: m.content,
+    importance: m.importance,
+    source: m.source,
+    createdAt: m.createdAt.toISOString(),
+  }));
+}

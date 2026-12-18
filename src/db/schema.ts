@@ -1,4 +1,6 @@
+import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   date,
   customType,
@@ -381,3 +383,85 @@ export const auditLog = pgTable("audit_log", {
   meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: createdAt(),
 });
+
+// ------------------------------------------------------------ agent ecosystem
+export const agentStatusEnum = pgEnum("agent_status", ["active", "retired"]);
+export const agentProviderEnum = pgEnum("agent_provider", ["anthropic", "openai", "deepseek"]);
+export const agentMemoryKindEnum = pgEnum("agent_memory_kind", ["fact", "episode", "lesson"]);
+
+export const agents = pgTable(
+  "agents",
+  {
+    id: id(),
+    /** Null only for the single root (Super Agent). */
+    parentId: uuid("parent_id").references((): AnyPgColumn => agents.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    role: text("role").notNull(),
+    preferredProvider: agentProviderEnum("preferred_provider").notNull(),
+    level: integer("level").notNull().default(1),
+    xp: integer("xp").notNull().default(0),
+    depth: integer("depth").notNull().default(0),
+    status: agentStatusEnum("status").notNull().default("active"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("agents_parent_idx").on(t.parentId),
+    // Names are unique among siblings so delegation by name is unambiguous.
+    uniqueIndex("agents_sibling_name_uq").on(t.parentId, t.name),
+    // NULL parents never collide in a unique index, so enforce "exactly one root" explicitly.
+    uniqueIndex("agents_single_root_uq").on(t.depth).where(sql`${t.parentId} is null`),
+  ],
+);
+
+export const agentMemories = pgTable(
+  "agent_memories",
+  {
+    id: id(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    kind: agentMemoryKindEnum("kind").notNull(),
+    content: text("content").notNull(),
+    importance: integer("importance").notNull().default(3),
+    source: text("source").notNull().default("chat"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("agent_memories_agent_idx").on(t.agentId, t.createdAt)],
+);
+
+export const agentMessages = pgTable(
+  "agent_messages",
+  {
+    id: id(),
+    /** Null = the human user. */
+    fromAgentId: uuid("from_agent_id").references(() => agents.id, { onDelete: "cascade" }),
+    toAgentId: uuid("to_agent_id").references(() => agents.id, { onDelete: "cascade" }),
+    content: text("content").notNull(),
+    provider: agentProviderEnum("provider"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("agent_messages_created_idx").on(t.createdAt)],
+);
+
+export const agentProviderState = pgTable("agent_provider_state", {
+  provider: agentProviderEnum("provider").primaryKey(),
+  exhaustedUntil: timestamp("exhausted_until", { withTimezone: true }).notNull(),
+  reason: text("reason").notNull().default(""),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const adoptedRepos = pgTable(
+  "adopted_repos",
+  {
+    id: id(),
+    fullName: text("full_name").notNull(),
+    url: text("url").notNull(),
+    stars: integer("stars").notNull().default(0),
+    summary: text("summary").notNull(),
+    adoptedByAgentId: uuid("adopted_by_agent_id").references(() => agents.id, { onDelete: "set null" }),
+    adoptedAt: timestamp("adopted_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("adopted_repos_full_name_uq").on(t.fullName)],
+);

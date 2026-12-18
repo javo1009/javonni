@@ -7,6 +7,7 @@ const NAV: NavItem[] = [
   { href: "/admin/users", label: "Users" },
   { href: "/admin/curriculum", label: "Curriculum" },
   { href: "/admin/coverage", label: "Question coverage" },
+  { href: "/admin/agents", label: "Agents" },
 ];
 
 export default async function AdminLayout({
