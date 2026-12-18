@@ -23,16 +23,14 @@ const HOUR = 60 * 60 * 1000;
 function setup(opts: {
   anthropic?: ProviderHttpError;
   openai?: ProviderHttpError;
-  deepseek?: ProviderHttpError;
   clock?: { t: number };
 }) {
   const clock = opts.clock ?? { t: Date.parse("2026-06-01T12:00:00Z") };
   const store = createMemoryStore();
   const a = createFakeProvider("anthropic", { failWith: opts.anthropic });
   const o = createFakeProvider("openai", { failWith: opts.openai });
-  const d = createFakeProvider("deepseek", { failWith: opts.deepseek });
-  const router = createRouter({ providers: [a, o, d], store, now: () => new Date(clock.t) });
-  return { clock, store, a, o, d, router };
+  const router = createRouter({ providers: [a, o], store, now: () => new Date(clock.t) });
+  return { clock, store, a, o, router };
 }
 
 describe("router failover", () => {
@@ -45,13 +43,12 @@ describe("router failover", () => {
 
   for (const [label, failure] of exhaustedCases) {
     it(`Claude exhausted (${label}) -> OpenAI answers and the cooldown is persisted`, async () => {
-      const { router, store, a, o, d, clock } = setup({ anthropic: failure });
+      const { router, store, a, o, clock } = setup({ anthropic: failure });
       const res = await router.complete("anthropic", req);
       expect(res.provider).toBe("openai");
       expect(res.failedOver).toEqual(["anthropic"]);
       expect(a.calls).toBe(1);
       expect(o.calls).toBe(1);
-      expect(d.calls).toBe(0);
       const state = store.providerStates.anthropic;
       expect(state).toBeDefined();
       expect(state!.exhaustedUntil.getTime()).toBe(clock.t + HOUR);
@@ -102,15 +99,15 @@ describe("router failover", () => {
     expect(store.providerStates.anthropic).toBeUndefined();
   });
 
-  it("Claude exhausted and OpenAI exhausted -> DeepSeek is the last resort", async () => {
-    const { router, store, d } = setup({
+  it("Claude exhausted and OpenAI exhausted -> AllProvidersFailedError and both cooldowns are persisted", async () => {
+    const { router, store, a, o } = setup({
       anthropic: err("anthropic", 402, "no credit"),
       openai: err("openai", 429, '{"error":{"code":"insufficient_quota"}}'),
     });
-    const res = await router.complete("anthropic", req);
-    expect(res.provider).toBe("deepseek");
-    expect(res.failedOver).toEqual(["anthropic", "openai"]);
-    expect(d.calls).toBe(1);
+    const e = await router.complete("anthropic", req).catch((x) => x);
+    expect(e).toBeInstanceOf(AllProvidersFailedError);
+    expect(a.calls).toBe(1);
+    expect(o.calls).toBe(1);
     expect(Object.keys(store.providerStates).sort()).toEqual(["anthropic", "openai"]);
   });
 
@@ -134,34 +131,36 @@ describe("router failover", () => {
   it("respects the preferred provider and the configured order", async () => {
     const store = createMemoryStore();
     const a = createFakeProvider("anthropic");
-    const o = createFakeProvider("openai", { failWith: err("openai", 500, "boom") });
-    const d = createFakeProvider("deepseek");
-    const router = createRouter({ providers: [a, o, d], store, order: ["deepseek", "openai", "anthropic"] });
-    const res = await router.complete("openai", req);
-    // chain: openai (fails) -> deepseek -> anthropic
-    expect(res.provider).toBe("deepseek");
-    expect(res.failedOver).toEqual(["openai"]);
+    const o = createFakeProvider("openai");
+    const router = createRouter({ providers: [a, o], store, order: ["openai", "anthropic"] });
+    const first = await router.complete("openai", req);
+    expect(first.provider).toBe("openai");
+    expect(first.failedOver).toEqual([]);
     expect(a.calls).toBe(0);
+
+    o.failWith = err("openai", 500, "boom");
+    const second = await router.complete("openai", req);
+    // chain: openai (fails) -> anthropic
+    expect(second.provider).toBe("anthropic");
+    expect(second.failedOver).toEqual(["openai"]);
   });
 
   it("all providers failing throws AllProvidersFailedError with every attempt and no secrets", async () => {
     const { router } = setup({
       anthropic: err("anthropic", 402, "no credit"),
-      openai: err("openai", 503, "unavailable"),
-      deepseek: err("deepseek", 401, "bad key sk-leaked"),
+      openai: err("openai", 401, "bad key sk-leaked"),
     });
     const e = await router.complete("anthropic", req).catch((x) => x);
     expect(e).toBeInstanceOf(AllProvidersFailedError);
-    expect(e.attempts.map((a: { provider: string }) => a.provider)).toEqual(["anthropic", "openai", "deepseek"]);
+    expect(e.attempts.map((a: { provider: string }) => a.provider)).toEqual(["anthropic", "openai"]);
     expect(e.message).toContain("anthropic: exhausted (HTTP 402)");
-    expect(e.message).toContain("openai: retry (HTTP 503)");
-    expect(e.message).toContain("deepseek: fatal (HTTP 401)");
+    expect(e.message).toContain("openai: fatal (HTTP 401)");
     expect(e.message).not.toContain("sk-leaked"); // provider bodies are not echoed
   });
 
   it("skips unconfigured providers silently", async () => {
     const store = createMemoryStore();
-    const off: LlmProvider = { id: "anthropic", isConfigured: () => false, complete: async () => { throw new Error("must not be called"); } };
+    const off: LlmProvider = { id: "anthropic", transport: "api", isConfigured: () => false, complete: async () => { throw new Error("must not be called"); } };
     const o = createFakeProvider("openai");
     const router = createRouter({ providers: [off, o], store });
     const res = await router.complete("anthropic", req);
@@ -178,19 +177,20 @@ describe("router failover", () => {
   });
 
   it("everything cooling down -> error lists the cooldowns and nobody is called", async () => {
-    const { router, store, a, o, d } = setup({});
+    const { router, store, a, o } = setup({});
     const until = new Date(Date.parse("2026-06-01T20:00:00Z"));
-    for (const id of ["anthropic", "openai", "deepseek"] as const) await store.markProviderExhausted(id, until, "x");
+    for (const id of ["anthropic", "openai"] as const) await store.markProviderExhausted(id, until, "x");
     const e = await router.complete("anthropic", req).catch((x) => x);
     expect(e).toBeInstanceOf(AllProvidersFailedError);
     expect(e.message).toContain("cooling down");
-    expect(a.calls + o.calls + d.calls).toBe(0);
+    expect(a.calls + o.calls).toBe(0);
   });
 
   it("treats an unknown (non-HTTP) error as retry with a truncated message", async () => {
     const store = createMemoryStore();
     const boom: LlmProvider = {
       id: "anthropic",
+      transport: "api",
       isConfigured: () => true,
       complete: async () => { throw new Error("kaboom " + "z".repeat(1000)); },
     };

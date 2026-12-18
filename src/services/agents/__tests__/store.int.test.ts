@@ -70,7 +70,7 @@ describe("createDbStore", () => {
       parentId: child.id,
       name: "Researcher",
       role: "nested",
-      preferredProvider: "deepseek",
+      preferredProvider: "openai",
       depth: 2,
     });
     expect(grand.depth).toBe(2);
@@ -79,7 +79,7 @@ describe("createDbStore", () => {
       parentId: root.id,
       name: "Old",
       role: "retired",
-      preferredProvider: "deepseek",
+      preferredProvider: "anthropic",
       depth: 1,
     });
     await t.db.update(agents).set({ status: "retired" }).where(eq(agents.id, retired.id));
@@ -146,7 +146,7 @@ describe("createDbStore", () => {
     expect(Object.keys(states).sort()).toEqual(["anthropic", "openai"]);
     expect(states.anthropic).toEqual({ exhaustedUntil: second, reason: "spend cap" });
     await store.clearProviderState("anthropic");
-    await store.clearProviderState("deepseek"); // no-op
+    await store.clearProviderState("anthropic"); // already cleared: no-op
     expect(Object.keys(await store.getProviderStates())).toEqual(["openai"]);
   });
 

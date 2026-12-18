@@ -20,6 +20,7 @@ export function createAnthropicProvider(env: Env, fetchImpl?: typeof fetch): Llm
   const timeoutMs = readTimeoutMs(env);
   return {
     id: "anthropic",
+    transport: "api",
     isConfigured: () => apiKey !== null,
     async complete(req: LlmRequest): Promise<LlmResponse> {
       if (!apiKey) throw notConfigured("anthropic");

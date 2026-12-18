@@ -22,6 +22,7 @@ export function createOpenAiProvider(env: Env, fetchImpl?: typeof fetch): LlmPro
   const timeoutMs = readTimeoutMs(env);
   return {
     id: "openai",
+    transport: "api",
     isConfigured: () => apiKey !== null,
     async complete(req: LlmRequest): Promise<LlmResponse> {
       if (!apiKey) throw notConfigured("openai");

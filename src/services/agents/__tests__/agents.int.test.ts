@@ -77,7 +77,7 @@ describe("chat", () => {
 });
 
 describe("getOverview", () => {
-  it("returns agents, all three providers, messages and adopted repos", async () => {
+  it("returns agents, both providers, messages and adopted repos", async () => {
     const store = createDbStore(t.db);
     const root = await store.ensureSuperAgent();
     await store.recordAdoptedRepo({
@@ -100,7 +100,7 @@ describe("getOverview", () => {
     expect(view.xpIntoLevel).toBeGreaterThanOrEqual(0);
     expect(view.xpForNextLevel).toBeGreaterThan(0);
 
-    expect(o.providers.map((p) => p.id)).toEqual(["anthropic", "openai", "deepseek"]);
+    expect(o.providers.map((p) => p.id)).toEqual(["anthropic", "openai"]);
     expect(o.providers.every((p) => p.configured && p.exhaustedUntil === null && p.reason === null)).toBe(true);
 
     expect(o.recentMessages.length).toBeGreaterThan(0);
@@ -117,7 +117,7 @@ describe("getOverview", () => {
     const t2 = await createTestDb();
     try {
       const a2 = await makeActor(t2.db, "admin@y.test", "admin");
-      const o = await getOverview(t2.db, a2, { env: {} });
+      const o = await getOverview(t2.db, a2, { env: { AGENTS_CODEX_BIN: "/nonexistent/codex" } });
       expect(o.agents).toHaveLength(1);
       expect(o.providers.every((p) => !p.configured)).toBe(true);
       expect(o.recentMessages).toEqual([]);
@@ -129,14 +129,14 @@ describe("getOverview", () => {
 
   it("only reports a cooldown while it is still in the future", async () => {
     const store = createDbStore(t.db);
-    await store.markProviderExhausted("deepseek", new Date(Date.now() - 60_000), "old");
+    await store.markProviderExhausted("anthropic", new Date(Date.now() - 60_000), "old");
     await store.markProviderExhausted("openai", new Date(Date.now() + 3_600_000), "quota");
     const o = await getOverview(t.db, admin, { env: FAKE_ENV });
-    expect(o.providers.find((p) => p.id === "deepseek")!.exhaustedUntil).toBeNull();
+    expect(o.providers.find((p) => p.id === "anthropic")!.exhaustedUntil).toBeNull();
     const openai = o.providers.find((p) => p.id === "openai")!;
     expect(openai.exhaustedUntil).not.toBeNull();
     expect(openai.reason).toBe("quota");
-    await store.clearProviderState("deepseek");
+    await store.clearProviderState("anthropic");
     await store.clearProviderState("openai");
   });
 });
@@ -176,10 +176,9 @@ describe("failover end-to-end", () => {
       }),
     });
     const openai = createFakeProvider("openai");
-    const deepseek = createFakeProvider("deepseek");
     const deps: RuntimeDeps = {
       store,
-      router: createRouter({ providers: [anthropic, openai, deepseek], store }),
+      router: createRouter({ providers: [anthropic, openai], store }),
     };
 
     const result = await chat(t.db, admin, "please survive a failover", deps);

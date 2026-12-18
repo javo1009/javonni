@@ -107,7 +107,7 @@ describe("runTurn basics", () => {
   it("propagates a failing ROOT call (nothing answers) and awards no XP", async () => {
     const store = createMemoryStore();
     const router = createRouter({
-      providers: ["anthropic", "openai", "deepseek"].map((id) =>
+      providers: ["anthropic", "openai"].map((id) =>
         createFakeProvider(id as ProviderId, {
           failWith: new ProviderHttpError({ provider: id as ProviderId, status: 503, body: "down" }),
         }),
@@ -126,7 +126,7 @@ describe("failover through the runtime", () => {
       failWith: new ProviderHttpError({ provider: "anthropic", status: 429, body: "spend limit reached" }),
     });
     const o = createFakeProvider("openai");
-    const router = createRouter({ providers: [a, o, createFakeProvider("deepseek")], store });
+    const router = createRouter({ providers: [a, o], store });
 
     const res = await runTurn(deps(store, router), "hello");
     expect(res.reply).toContain("hello");
@@ -251,7 +251,7 @@ describe("delegation", () => {
     const store = createMemoryStore();
     const root = store.seedAgent({ name: "Super Agent", role: "Boss. FAKE_DELEGATE:Helper" });
     store.seedAgent({ name: "Helper", parentId: root.id, depth: 1, role: "Helps" });
-    const providers = (["anthropic", "openai", "deepseek"] as const).map((id) => createFakeProvider(id));
+    const providers = (["anthropic", "openai"] as const).map((id) => createFakeProvider(id));
     const router = createRouter({ providers, store });
     const res = await runTurn(deps(store, router), "plan the term");
     expect(res.reply).toContain("Fake synthesis");

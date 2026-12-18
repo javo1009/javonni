@@ -15,7 +15,13 @@ export type AgentView = AgentNode & {
 
 export type ProviderView = {
   id: ProviderId;
+  /** "cli" = the vendor's own CLI logged in on this machine, "api" = API key, "fake" = tests. Null when unavailable. */
+  transport: "api" | "cli" | "fake" | null;
   configured: boolean;
+  /** CLI transport: a call failed because nobody is logged in. */
+  needsLogin: boolean;
+  /** What the user should do, e.g. "Run `claude login` on the server". Null when nothing to do. */
+  loginHint: string | null;
   /** ISO time until which the provider is skipped, or null when available. */
   exhaustedUntil: string | null;
   reason: string | null;

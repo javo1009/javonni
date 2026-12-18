@@ -53,6 +53,7 @@ export function createFakeProvider(
   const requests: LlmRequest[] = [];
   const provider: FakeProvider = {
     id,
+    transport: "fake",
     failWith: opts.failWith,
     get calls() {
       return requests.length;

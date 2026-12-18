@@ -104,12 +104,82 @@ Handouts, student uploads and feedback files are stored in Postgres (`bytea`): 4
 Admins can chat with a **Super Agent** at `/admin/agents`. It plans the work and may delegate to specialist sub-agents, which it can also create itself.
 
 - **Hierarchy.** One root (the Super Agent) with child agents in a tree. You talk only to the root; agents talk only to their direct parent or child, never to siblings. Delegation answers come back to the parent for one synthesis step.
-- **Failover.** Each agent prefers one provider (Anthropic, OpenAI or DeepSeek). If it is out of credit, over a spend cap, overloaded or down, the router tries the next provider (order: `AGENTS_PROVIDER_ORDER`). Out-of-credit providers are skipped for an hour and shown as exhausted on the page.
+- **Providers and failover.** Two providers, **Anthropic (Claude)** and **OpenAI (Codex)**. Each agent prefers one. If it hits a usage limit, is over a spend cap, is not logged in, overloaded or down, the router tries the next provider (order: `AGENTS_PROVIDER_ORDER`, default Claude then OpenAI). A provider that reports a usage limit is skipped for at least an hour and shown on the page as "Limit reached until ...".
 - **XP, levels and slots.** Agents earn XP for finished tasks, successful delegations, surviving a failover, lessons and adopted repos. Levels (max 20) unlock more child slots, so a busy, useful agent can grow a bigger team, up to `AGENTS_MAX_TOTAL` agents overall.
 - **Memory.** Agents store facts, episodes and lessons, and recall the most relevant ones (by importance, recency and keyword overlap) on each turn. Do not paste personal data about students or teachers into the chat; it is kept as memory.
-- **Weekly job.** `npm run agents:weekly` (GitHub Actions: `.github/workflows/weekly-trending.yml`, Sundays 09:00 UTC, or run it manually) finds the most-starred new GitHub repository not adopted yet. The Research Scout agent reads its README, writes a summary and ideas for this project, and keeps them as lessons. Use `-- --dry-run` to only see which repo would be picked. The repository owner must add the `DATABASE_URL` and provider API keys as Actions secrets.
-- **Configuration.** Optional variables in `.env.example` (provider keys, `*_MODEL_STRONG`/`*_MODEL_FAST`, `AGENTS_PROVIDER_ORDER`, `AGENTS_MAX_TOTAL`, `AGENTS_FAKE_PROVIDER`, `GITHUB_TOKEN`). The default model names are unverified; override them if a provider rejects one. `AGENTS_FAKE_PROVIDER=1` replaces all real calls with deterministic fakes (tests, demos).
-- **Cost and safety.** Admin only. Every turn has hard limits (at most 12 model calls, depth 3, a 50 second deadline) and cuts itself short instead of looping. Model output is validated before it is acted on, child answers and fetched READMEs are treated as untrusted data (they are passed inside delimited blocks the model is told never to obey, and nothing in them is executed or fetched), and API keys and the GitHub token are never logged or shown in errors. Chat messages are audited by length only, not content.
+
+### Setup: log in, no API keys
+
+The app does not need API keys. It launches the vendors' own command-line tools, which keep their own login. Because those tools are installed and logged in on one computer, **the app must run on that computer** (your own PC or a server you control). It does not work on Vercel or other serverless hosting: there is no CLI and no login there. Run the app (`npm run build && npm start`, or `npm run dev`) as the same OS user that logs in below.
+
+1. Install the CLIs on that machine. Check each vendor's current instructions, the npm packages below are the usual route:
+   - OpenAI Codex: `npm install -g @openai/codex`
+   - Claude Code: `npm install -g @anthropic-ai/claude-code`
+2. Log in once as that OS user:
+   - `codex login` (on a headless server: `codex login --device-auth`)
+   - `claude login`
+3. In `.env.local` set `AGENTS_USE_CLAUDE_CLI=1` to let the app use the Claude CLI. It is off by default, see "Limits and policy" below. The Codex CLI is used automatically as soon as `codex` is on the PATH.
+4. Check it: `npm run agents:doctor`. For each provider it shows the transport (CLI login or API key), whether the CLI or key is present, the CLI version, and makes one tiny test call. The verdict is one of: ok, not installed (with the install command), needs login (with the exact command), usage limit until a time, or other error. It exits 0 when at least one provider is ok. `npm run agents:doctor -- --no-call` checks the setup without spending any usage. It needs no database.
+5. Open `/admin/agents`. The "AI providers" card shows each provider's transport and state (Available, Needs login, Limit reached until ..., or Not installed or no key). If a call later fails because the login expired, the card shows "Needs login" with the command to run.
+
+Optional: API keys still work. If `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set, that provider uses the HTTP API instead of the CLI (a key always wins). Mixing is fine, for example Codex by login and Claude by key.
+
+### Weekly job
+
+`npm run agents:weekly` finds the most-starred new GitHub repository (created in the last 7 days) that is not adopted yet. The Research Scout agent reads its README, writes a summary and ideas for this project, and stores them as lessons in its memory. Add `-- --dry-run` to only see which repo would be picked (no AI calls, no writes). Set `GITHUB_TOKEN` (optional, public data only) to avoid GitHub API rate limits.
+
+Schedule it on the same machine **and as the same OS user** that ran `claude login` / `codex login`, otherwise the CLIs are not logged in for the job. GitHub Actions cannot be used for this: a hosted runner has no CLI login. Run it from the project folder (it loads `.env.local`). Examples for Sundays at 09:00:
+
+- cron (Linux/macOS), `crontab -e`:
+  `0 9 * * 0 cd /path/to/project && npm run agents:weekly >> /tmp/agents-weekly.log 2>&1`
+- Windows Task Scheduler: create a weekly task (Sunday, 09:00), "Run only when user is logged on" as your own user, program `cmd.exe`, arguments `/c cd /d C:\path\to\project && npm run agents:weekly`.
+- systemd user timer (`~/.config/systemd/user/agents-weekly.service` and `.timer`):
+  ```ini
+  # agents-weekly.service
+  [Service]
+  Type=oneshot
+  WorkingDirectory=/path/to/project
+  ExecStart=/usr/bin/npm run agents:weekly
+
+  # agents-weekly.timer
+  [Timer]
+  OnCalendar=Sun *-*-* 09:00:00
+  Persistent=true
+  [Install]
+  WantedBy=timers.target
+  ```
+  Then `systemctl --user enable --now agents-weekly.timer`. Use a user unit (not a system unit) so it runs as the user who logged in. Under cron/systemd the `PATH` is short: if `npm`, `claude` or `codex` are not found, set `AGENTS_CLAUDE_BIN` / `AGENTS_CODEX_BIN` to the full path (and use the full path to `npm`).
+
+### Configuration
+
+All optional, see `.env.example`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AGENTS_USE_CLAUDE_CLI` | off | Set to `1` to allow the Claude CLI (opt-in, see policy below). |
+| `AGENTS_CLAUDE_BIN`, `AGENTS_CODEX_BIN` | `claude`, `codex` | Path of the CLI binary if it is not on the PATH. |
+| `AGENTS_CLI_TIMEOUT_MS` | 120000 | Per CLI call timeout; the process is killed after it. |
+| `AGENTS_CLI_CONCURRENCY` | 2 | Max CLI processes at once (parallel child agents queue). |
+| `AGENTS_CLI_MAX_OUTPUT_BYTES` | 1000000 | Max output read from one CLI call. |
+| `AGENTS_CLAUDE_MODEL_STRONG` / `_FAST`, `AGENTS_CODEX_MODEL_STRONG` / `_FAST` | CLI default | Model per tier for the CLIs. Unset means the CLI's own default. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | none | Optional API keys; they take priority over the CLI for that provider. |
+| `ANTHROPIC_MODEL_STRONG` / `_FAST`, `OPENAI_MODEL_STRONG` / `_FAST` | built-in guesses | Models for the API transport. The defaults are unverified: override them if a provider rejects one. |
+| `AGENTS_PROVIDER_ORDER` | `anthropic,openai` | Failover order. |
+| `AGENTS_MAX_TOTAL` | 25 | Max active agents. |
+| `AGENTS_DEADLINE_MS` | 50000 (180000 with a CLI) | Wall-clock budget of one chat turn. CLI calls are slower, so the default is longer when a CLI is in use. |
+| `AGENTS_FAKE_PROVIDER` | off | `1` replaces all real calls with deterministic fakes (tests, demos). |
+| `GITHUB_TOKEN` | none | Weekly job only: raises the GitHub rate limit. |
+
+### Limits and policy (read this)
+
+- **Anthropic / Claude: unverified, opt-in.** As we understand Anthropic's terms, third-party applications are not allowed to offer "log in with Claude.ai" or to route requests through a user's Claude Pro/Max subscription credentials. This app does none of that: it only starts the official `claude` program that you installed and logged in yourself, on your own machine, and it never reads, copies or stores any token or credential file. But whether using a subscription login this way (non-interactive `claude -p` calls from an unattended script such as the weekly job) is permitted is **not verified**, and the rules can change. That is why the Claude CLI is off until you set `AGENTS_USE_CLAUDE_CLI=1`. Check Anthropic's current terms yourself, or use an `ANTHROPIC_API_KEY` instead, which is the clearly supported route. The Codex CLI lets you sign in with a ChatGPT account; whether unattended use on your plan is covered is likewise not verified here, so check OpenAI's current terms too.
+- **Shared usage limits.** Calls through a CLI login use your subscription's usage allowance, shared with your normal use of Claude or ChatGPT (5-hour and weekly windows). Agent turns with sub-agents make several calls and can use it up fast. When a limit is hit, the provider is marked "Limit reached until ..." and the other provider takes over.
+- **Slower.** A CLI call starts a process and takes noticeably longer than an API call (often several seconds to a minute), so a turn with delegation can take minutes. Hence the longer default deadline and the concurrency cap.
+- **Safety.** Admin only. Every turn has hard limits (at most 12 model calls, depth 3, a deadline) and cuts itself short instead of looping. The CLIs are started with all tools disabled (Claude: no tools; Codex: read-only sandbox, never asks for approval), with no shell, in an empty temporary folder, with a scrubbed environment (only PATH, HOME and similar; `DATABASE_URL`, `SESSION_SECRET`, API keys and `GITHUB_TOKEN` are never passed to them), a size cap and a timeout. The prompt goes through stdin, not the command line. Model output is validated before it is acted on; child answers and fetched READMEs are untrusted data, passed inside delimited blocks the model is told never to obey, and nothing in them is executed or fetched. API keys and the GitHub token are never logged or shown in errors. Chat messages are audited by length only, not content.
+- **Codex caveats.** Codex has no way to switch its shell tool off, so it relies on the read-only sandbox, no approvals, an empty environment for its shell commands and an empty temporary folder. A prompt-injected Codex could in theory still read files its OS user can read (for example its own login file) and repeat them in a reply, so only point the weekly job at repositories you are comfortable reading, and keep the machine's account dedicated to this app if you can. The flags used for Codex come from its documentation and were not run against a real `codex`.
+- **Windows.** The app starts CLIs without a shell, which cannot run npm's `.cmd` shims. If `claude` or `codex` are installed through npm, point `AGENTS_CLAUDE_BIN` / `AGENTS_CODEX_BIN` at the real `.exe` (or run the app under WSL).
+- **Headless servers.** Tokens made with `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`) are deliberately not passed on to the CLI. Log in once on the machine instead (`claude login`; for Codex on a server without a browser, `codex login --device-auth`).
+- **How much was tested.** The Claude CLI adapter was called once for real in the development sandbox (it returned the expected JSON); the Codex adapter and the login/limit error wording of both CLIs are covered only by unit tests with a fake process spawner. Run `npm run agents:doctor` on your machine to confirm everything works with the CLI versions you installed.
 
 ## Testing
 

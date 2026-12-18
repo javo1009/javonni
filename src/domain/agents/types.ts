@@ -1,7 +1,7 @@
 // Shared contract for the agent ecosystem. Pure types only (plus one error class):
 // no DB, no framework, no env. Every other agents module builds on this file.
 
-export const PROVIDERS = ["anthropic", "openai", "deepseek"] as const;
+export const PROVIDERS = ["anthropic", "openai"] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
 
 /** `fast` = cheap/quick model, `strong` = best model of that provider. */
@@ -87,11 +87,22 @@ export class ProviderHttpError extends Error {
   }
 }
 
-/** One provider adapter (Anthropic, OpenAI, DeepSeek, or the fake one for tests). */
+/** One provider adapter (Anthropic, OpenAI, or the fake one for tests). */
+export type Transport = "api" | "cli" | "fake";
+
 export interface LlmProvider {
   readonly id: ProviderId;
-  /** True when an API key is configured; unconfigured providers are skipped silently. */
+  /** How this provider reaches the model: HTTP API key, the vendor's logged-in CLI, or the test fake. */
+  readonly transport: Transport;
+  /** True when usable (API key set, or CLI binary found); unconfigured providers are skipped silently. */
   isConfigured(): boolean;
+  /**
+   * CLI transports only: true after a call failed because the user is not logged in.
+   * Cleared again by the next successful call.
+   */
+  needsLogin?(): boolean;
+  /** Human instruction shown in the UI when login is needed, e.g. "Run `claude login`". */
+  readonly loginHint?: string;
   /** Throws ProviderHttpError on failure. */
   complete(req: LlmRequest): Promise<LlmResponse>;
 }

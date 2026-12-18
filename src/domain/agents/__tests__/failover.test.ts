@@ -14,28 +14,28 @@ describe("parseProviderOrder", () => {
     expect(parseProviderOrder("")).toEqual(DEFAULT_ORDER);
   });
   it("is case-insensitive and tolerant of whitespace", () => {
-    expect(parseProviderOrder(" DeepSeek , OpenAI ")).toEqual(["deepseek", "openai", "anthropic"]);
+    expect(parseProviderOrder(" OpenAI , Anthropic ")).toEqual(["openai", "anthropic"]);
   });
   it("drops invalid entries and duplicates, appends missing ones", () => {
-    expect(parseProviderOrder("openai,gemini,openai,,x")).toEqual(["openai", "anthropic", "deepseek"]);
+    expect(parseProviderOrder("openai,gemini,openai,,x")).toEqual(["openai", "anthropic"]);
   });
   it("does not mutate DEFAULT_ORDER", () => {
-    parseProviderOrder("deepseek");
-    expect(DEFAULT_ORDER).toEqual(["anthropic", "openai", "deepseek"]);
+    parseProviderOrder("openai");
+    expect(DEFAULT_ORDER).toEqual(["anthropic", "openai"]);
+  });
+  it("drops removed providers such as deepseek", () => {
+    expect(parseProviderOrder("deepseek,openai")).toEqual(["openai", "anthropic"]);
   });
 });
 
 describe("resolveChain", () => {
   it("puts the preferred provider first", () => {
-    expect(resolveChain("openai", DEFAULT_ORDER)).toEqual(["openai", "anthropic", "deepseek"]);
-    expect(resolveChain("anthropic", DEFAULT_ORDER)).toEqual(["anthropic", "openai", "deepseek"]);
+    expect(resolveChain("openai", DEFAULT_ORDER)).toEqual(["openai", "anthropic"]);
+    expect(resolveChain("anthropic", DEFAULT_ORDER)).toEqual(["anthropic", "openai"]);
   });
   it("respects a custom order and never duplicates", () => {
-    expect(resolveChain("deepseek", ["openai", "deepseek", "anthropic"])).toEqual([
-      "deepseek",
-      "openai",
-      "anthropic",
-    ]);
+    expect(resolveChain("anthropic", ["openai", "anthropic"])).toEqual(["anthropic", "openai"]);
+    expect(resolveChain("openai", ["openai", "anthropic"])).toEqual(["openai", "anthropic"]);
   });
 });
 
@@ -46,20 +46,20 @@ describe("classifyError", () => {
   });
 
   it("5xx (including 529 overloaded) is retry for every provider", () => {
-    for (const p of ["anthropic", "openai", "deepseek"] as const) {
+    for (const p of ["anthropic", "openai"] as const) {
       for (const s of [500, 502, 503, 504, 529]) expect(classifyError(p, s, "overloaded")).toBe("retry");
     }
   });
 
   it("401/403 are fatal", () => {
-    for (const p of ["anthropic", "openai", "deepseek"] as const) {
+    for (const p of ["anthropic", "openai"] as const) {
       expect(classifyError(p, 401, "invalid x-api-key")).toBe("fatal");
       expect(classifyError(p, 403, "forbidden")).toBe("fatal");
     }
   });
 
-  it("402 is exhausted (DeepSeek insufficient balance)", () => {
-    expect(classifyError("deepseek", 402, '{"error":{"message":"Insufficient Balance"}}')).toBe("exhausted");
+  it("402 is exhausted (insufficient balance)", () => {
+    expect(classifyError("openai", 402, '{"error":{"message":"Insufficient Balance"}}')).toBe("exhausted");
     expect(classifyError("openai", 402, "")).toBe("exhausted");
   });
 
@@ -115,18 +115,6 @@ describe("classifyError", () => {
     });
     it("400 with credit-balance text is NOT exhausted for non-Anthropic providers", () => {
       expect(classifyError("openai", 400, "credit balance is too low")).toBe("fatal");
-    });
-  });
-
-  describe("DeepSeek", () => {
-    it("429 rate limit is retry", () => {
-      expect(classifyError("deepseek", 429, '{"error":{"message":"Rate Limit Reached"}}')).toBe("retry");
-    });
-    it("429 with billing text is exhausted", () => {
-      expect(classifyError("deepseek", 429, "please check your billing")).toBe("exhausted");
-    });
-    it("503 server busy is retry", () => {
-      expect(classifyError("deepseek", 503, "Server Overloaded")).toBe("retry");
     });
   });
 

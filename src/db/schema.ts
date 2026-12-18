@@ -386,7 +386,7 @@ export const auditLog = pgTable("audit_log", {
 
 // ------------------------------------------------------------ agent ecosystem
 export const agentStatusEnum = pgEnum("agent_status", ["active", "retired"]);
-export const agentProviderEnum = pgEnum("agent_provider", ["anthropic", "openai", "deepseek"]);
+export const agentProviderEnum = pgEnum("agent_provider", ["anthropic", "openai"]);
 export const agentMemoryKindEnum = pgEnum("agent_memory_kind", ["fact", "episode", "lesson"]);
 
 export const agents = pgTable(

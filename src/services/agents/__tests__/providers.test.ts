@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProviderHttpError, type LlmRequest } from "@/domain/agents/types";
 import { parseAgentReply } from "@/domain/agents/protocol";
 import { createAnthropicProvider } from "../providers/anthropic";
-import { createDeepSeekProvider } from "../providers/deepseek";
 import { createProviders } from "../providers";
 import { createOpenAiProvider } from "../providers/openai";
 import { parseRetryAfter } from "../providers/shared";
@@ -158,25 +157,10 @@ describe("openai adapter", () => {
   });
 });
 
-describe("deepseek adapter", () => {
-  it("posts to the DeepSeek endpoint with max_tokens", async () => {
-    const f = stub(async () => jsonResponse({ choices: [{ message: { content: "ok" } }] }));
-    const p = createDeepSeekProvider({ DEEPSEEK_API_KEY: KEY }, f);
-    const res = await p.complete({ ...req, tier: "fast" });
-    expect(res.provider).toBe("deepseek");
-    const c = callOf(f);
-    expect(c.url).toBe("https://api.deepseek.com/chat/completions");
-    expect(c.headers.authorization).toBe(`Bearer ${KEY}`);
-    expect(c.body.max_tokens).toBe(321);
-    expect(c.body.model).toBe("deepseek-v4-flash");
-  });
-});
-
 describe("error mapping and secrecy", () => {
   const adapters = [
     ["anthropic", (f: typeof fetch) => createAnthropicProvider({ ANTHROPIC_API_KEY: KEY }, f)],
     ["openai", (f: typeof fetch) => createOpenAiProvider({ OPENAI_API_KEY: KEY }, f)],
-    ["deepseek", (f: typeof fetch) => createDeepSeekProvider({ DEEPSEEK_API_KEY: KEY }, f)],
   ] as const;
 
   for (const [id, make] of adapters) {
@@ -207,7 +191,7 @@ describe("error mapping and secrecy", () => {
           }),
       );
       const timed = (() => {
-        const env = { AGENTS_PROVIDER_TIMEOUT_MS: "20", ANTHROPIC_API_KEY: KEY, OPENAI_API_KEY: KEY, DEEPSEEK_API_KEY: KEY };
+        const env = { AGENTS_PROVIDER_TIMEOUT_MS: "20", ANTHROPIC_API_KEY: KEY, OPENAI_API_KEY: KEY };
         return createProviders(env, f).find((p) => p.id === id)!;
       })();
       const err = await failureOf(timed.complete(req));
@@ -250,18 +234,20 @@ describe("parseRetryAfter", () => {
 });
 
 describe("createProviders", () => {
-  it("returns the three real adapters, configured by their keys", () => {
-    const ps = createProviders({ ANTHROPIC_API_KEY: KEY });
-    expect(ps.map((p) => p.id)).toEqual(["anthropic", "openai", "deepseek"]);
-    expect(ps.map((p) => p.isConfigured())).toEqual([true, false, false]);
+  it("returns the anthropic and openai adapters (no deepseek); an API key selects the api transport", () => {
+    const ps = createProviders({ ANTHROPIC_API_KEY: KEY, OPENAI_API_KEY: KEY });
+    expect(ps.map((p) => p.id)).toEqual(["anthropic", "openai"]);
+    expect(ps.map((p) => p.isConfigured())).toEqual([true, true]);
+    expect(ps.map((p) => p.transport)).toEqual(["api", "api"]);
   });
 
   it("returns only fakes when AGENTS_FAKE_PROVIDER=1, without touching the network", async () => {
     const f = stub(async () => jsonResponse({}));
     vi.stubGlobal("fetch", f);
     const ps = createProviders({ AGENTS_FAKE_PROVIDER: "1", ANTHROPIC_API_KEY: KEY });
-    expect(ps.map((p) => p.id)).toEqual(["anthropic", "openai", "deepseek"]);
+    expect(ps.map((p) => p.id)).toEqual(["anthropic", "openai"]);
     expect(ps.every((p) => p.isConfigured())).toBe(true);
+    expect(ps.every((p) => p.transport === "fake")).toBe(true);
     const res = await ps[0].complete(req);
     expect(res.model).toContain("fake");
     expect(f).not.toHaveBeenCalled();
@@ -308,7 +294,7 @@ describe("fake provider", () => {
   });
 
   it("supports a custom script", async () => {
-    const p = createFakeProvider("deepseek", { script: () => "plain text" });
+    const p = createFakeProvider("openai", { script: () => "plain text" });
     expect((await p.complete(req)).text).toBe("plain text");
   });
 });

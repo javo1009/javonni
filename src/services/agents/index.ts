@@ -6,6 +6,7 @@ import * as gamification from "@/domain/agents/gamification";
 import {
   DEFAULT_LIMITS,
   PROVIDERS,
+  type LlmProvider,
   type ProviderId,
   type TurnLimits,
 } from "@/domain/agents/types";
@@ -20,7 +21,7 @@ import type {
   MessageView,
   ProviderView,
 } from "./api-types";
-import { createProviders } from "./providers";
+import { createProviders, usesCliTransport } from "./providers";
 import { createRouter } from "./router";
 import { runTurn, type RuntimeDeps } from "./runtime";
 import { createDbStore } from "./store";
@@ -34,6 +35,22 @@ export const MAX_MESSAGE_CHARS = 4000;
 const OVERVIEW_MESSAGES = 30;
 const OVERVIEW_REPOS = 20;
 
+// Remembers which provider objects a RuntimeDeps was built from, so getOverview can show
+// their live state (e.g. "needs login") instead of probing fresh, stateless instances.
+const providersOf = new WeakMap<object, LlmProvider[]>();
+
+// Turn wall-clock budget. API calls answer in seconds; a CLI call can take a minute or more,
+// so a turn that may run through the CLI transport gets a longer default.
+const DEFAULT_DEADLINE_MS = 50_000;
+const CLI_DEADLINE_MS = 180_000;
+
+function positiveInt(raw: string | undefined): number | null {
+  const v = raw?.trim();
+  if (!v || !/^\d+$/.test(v)) return null;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n >= 1 ? n : null;
+}
+
 /** Wire the DB store, the providers selected by `env`, and the failover router. */
 export function createRuntimeDeps(db: Db, env: Env = process.env): RuntimeDeps {
   const store = createDbStore(db);
@@ -44,12 +61,14 @@ export function createRuntimeDeps(db: Db, env: Env = process.env): RuntimeDeps {
     order: failover.parseProviderOrder(env.AGENTS_PROVIDER_ORDER),
   });
   const limits: Partial<TurnLimits> = {};
-  const rawMax = env.AGENTS_MAX_TOTAL?.trim();
-  if (rawMax && /^\d+$/.test(rawMax)) {
-    const n = Number(rawMax);
-    if (n >= 1) limits.maxTotalAgents = n;
-  }
-  return { store, router, limits };
+  const maxTotal = positiveInt(env.AGENTS_MAX_TOTAL);
+  if (maxTotal !== null) limits.maxTotalAgents = maxTotal;
+  limits.deadlineMs =
+    positiveInt(env.AGENTS_DEADLINE_MS) ??
+    (usesCliTransport(providers) ? CLI_DEADLINE_MS : DEFAULT_DEADLINE_MS);
+  const deps: RuntimeDeps = { store, router, limits };
+  providersOf.set(deps, providers);
+  return deps;
 }
 
 /** One admin message to the Super Agent. The message text is never written to the audit log. */
@@ -129,13 +148,20 @@ export async function getOverview(
 
   const stateRows = await db.select().from(agentProviderState);
   const stored = new Map<ProviderId, (typeof stateRows)[number]>(stateRows.map((s) => [s.provider, s]));
-  const configured = new Map(createProviders(env).map((p) => [p.id, p.isConfigured()]));
+  const live = new Map(
+    ((isDeps(deps) ? providersOf.get(deps) : undefined) ?? createProviders(env)).map((p) => [p.id, p]),
+  );
   const providers: ProviderView[] = PROVIDERS.map((id) => {
     const s = stored.get(id);
     const active = s && s.exhaustedUntil.getTime() > now.getTime();
+    const provider = live.get(id);
+    const configured = provider?.isConfigured() ?? false;
     return {
       id,
-      configured: configured.get(id) ?? false,
+      transport: configured && provider ? provider.transport : null,
+      configured,
+      needsLogin: configured && provider?.needsLogin?.() === true,
+      loginHint: configured ? (provider?.loginHint ?? null) : null,
       exhaustedUntil: active ? s.exhaustedUntil.toISOString() : null,
       reason: active ? s.reason : null,
     };
