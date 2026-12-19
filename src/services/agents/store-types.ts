@@ -31,7 +31,13 @@ export interface AgentStore {
   listMemories(agentId: string, limit?: number): Promise<MemoryItem[]>;
   addMemory(
     agentId: string,
-    memory: { kind: MemoryKind; content: string; importance: number; source: string },
+    memory: {
+      kind: MemoryKind;
+      content: string;
+      importance: number;
+      source: string;
+      compactedFrom?: number | null;
+    },
   ): Promise<void>;
 
   logMessage(msg: {

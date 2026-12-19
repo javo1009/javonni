@@ -97,7 +97,7 @@ describe("migration 0004_remove_deepseek", () => {
     const journal = JSON.parse(fs.readFileSync(path.join(REAL_FOLDER, "meta", "_journal.json"), "utf8")) as {
       entries: { tag: string }[];
     };
-    expect(journal.entries.at(-1)?.tag).toBe("0004_remove_deepseek");
+    expect(journal.entries[4]?.tag).toBe("0004_remove_deepseek");
     const applied = await sql`select count(*)::int as n from drizzle.__drizzle_migrations`;
     expect(applied[0].n).toBe(journal.entries.length);
   });

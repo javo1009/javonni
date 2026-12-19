@@ -19,7 +19,13 @@ A Super Agent ecosystem inside the Ascent app, for admins only, at `/admin/agent
 - **Gamification.** Every agent has XP and a level. A higher level gives more sub-agent slots (`slotsFor`), capped by
   depth 3 and 25 agents in total. The model only *requests* spawns; `canSpawn` decides.
 - **Memory.** Every agent has its own persistent memory (fact, episode, lesson), recalled by importance, recency and
-  keyword overlap.
+  keyword overlap. `npm run agents:compact` merges old, low-importance episodes (`importance <= 3`) for agents over
+  the threshold into fewer, denser memories in one DB transaction while keeping high-importance memories (`>= 4`),
+  facts, lessons, and the newest episodes intact.
+- **Streaming chat.** `POST /api/admin/agents/chat` streams Server-Sent Events (`agent_started`, `delegated`,
+  `reply`, `done`, `error`) to `/admin/agents` via an optional `onEvent` callback on `runTurn` / `chat`, keeping the
+  per-turn limits (12 LLM calls, depth 3, wall-clock deadline) unchanged. `ChatPanel` falls back to the
+  `sendToSuperAgent` server action if streaming fails before events arrive.
 - **Weekly job.** `npm run agents:weekly` finds the most-starred GitHub repository created in the last 7 days that was
   not adopted before. A "Research Scout" agent reads its README, writes a summary and ideas, and stores them as
   memory. "Adopt" means study and remember only: nothing is forked, vendored or run.
@@ -44,18 +50,22 @@ Layering follows the rest of the repo: pure logic in `domain`, database and orch
 `server-only` import, so scripts and tests can use them), thin server actions, UI in components.
 
 - `src/domain/agents/`: pure and unit-tested. `types.ts` (shared contract), `protocol.ts` (the JSON every agent answers
-  with, `parseAgentReply`), `gamification.ts`, `failover.ts` (`classifyError`, cooldowns), `hierarchy.ts`, `memory.ts`,
-  `trending.ts` (GitHub query and repo picking).
+  with, `parseAgentReply`), `gamification.ts`, `failover.ts` (`classifyError`, cooldowns), `hierarchy.ts`, `memory.ts`
+  (recall, `compactionCandidates`, `planAgentCompaction`, prompt/parser helpers), `stream.ts` (SSE event contract,
+  formatter and incremental parser), `trending.ts` (GitHub query and repo picking).
 - `src/services/agents/`
-  - `index.ts`: the admin-only public API (`createRuntimeDeps`, `chat`, `getOverview`, `getAgentMemories`).
-  - `runtime.ts`: one turn (recall, call model, spawn and delegate in parallel, synthesize, award XP).
+  - `index.ts`: the admin-only public API (`createRuntimeDeps`, `chat`, `compactMemories`, `getOverview`, `getAgentMemories`).
+  - `runtime.ts`: one turn (recall, call model, spawn and delegate in parallel, synthesize, award XP, optional `onEvent` callback).
+  - `compaction.ts`: atomic per-agent memory compaction through the failover router (`compacted_from` + `audit_log` trail).
   - `router.ts`: provider choice and failover. `store.ts` / `store-types.ts`: database access behind the `AgentStore` interface.
   - `adoption.ts`: the weekly adoption flow. `fake.ts`: deterministic fake provider (`AGENTS_FAKE_PROVIDER=1`).
   - `providers/`: `claude-cli.ts`, `codex-cli.ts`, `cli-runner.ts` (safe process runner), `cli-common.ts` (error mapping,
     login state), `anthropic.ts` and `openai.ts` (API-key adapters), `index.ts` (`createProviders` picks the transport).
-- `src/app/actions/agents.ts`, `src/app/admin/agents/*`, `src/components/agents/*`: the page.
-- `scripts/weekly-trending.ts`, `scripts/agents-doctor.ts`: the weekly job and the setup check.
-- Database: `src/db/schema.ts`; migrations `drizzle/0003_agents.sql` (tables) and `drizzle/0004_remove_deepseek.sql`.
+- `src/app/actions/agents.ts`, `src/app/api/admin/agents/chat/route.ts` (SSE route using `adminRouteContext`),
+  `src/app/admin/agents/*`, `src/components/agents/*`: the page and streaming chat.
+- `scripts/weekly-trending.ts`, `scripts/agents-compact.ts`, `scripts/agents-doctor.ts`: weekly job, memory compaction job, and setup check.
+- Database: `src/db/schema.ts`; migrations `drizzle/0003_agents.sql` (tables), `drizzle/0004_remove_deepseek.sql`, and
+  `drizzle/0005_memory_compaction.sql` (`agent_memories.compacted_from`).
 - Tests: `src/domain/agents/__tests__/`, `src/services/agents/__tests__/` (`memory-store.ts` is an in-memory `AgentStore`),
   `e2e/agents.spec.ts`.
 
@@ -67,6 +77,7 @@ cp .env.example .env.local          # set DATABASE_URL and SESSION_SECRET
 npm run db:migrate
 npm run user:create                 # make an admin
 npm run agents:doctor               # checks both providers (add -- --no-call to avoid spending usage)
+npm run agents:compact -- --dry-run # preview memory compaction (no AI calls, no writes)
 npm run dev                         # then sign in as admin and open /admin/agents
 ```
 
@@ -106,9 +117,8 @@ adapter uses are accepted by codex 0.179.0; codex's logged-out error text is rec
    same OS user. If `agents:doctor` rejects a Codex flag, fix `buildCodexArgs` in `providers/codex-cli.ts`.
 2. `codex exec -c ...` is marked deprecated in codex 0.179; the adapter still uses `-c approval_policy=...` and
    `-c shell_environment_policy.inherit=...`. Watch for removal and move to dedicated flags or `config.toml`.
-3. Optional ideas, ask the owner first: streaming replies in the chat, a job that compacts old episode memories
-   (`memory.compactionCandidates` exists but nothing calls it), choosing the provider per task, a "run weekly adoption
-   now" button.
+3. Optional ideas, ask the owner first: choosing the provider per task, a "run weekly adoption now" button, or a UI
+   trigger for `agents:compact`.
 
 ## Gotchas
 

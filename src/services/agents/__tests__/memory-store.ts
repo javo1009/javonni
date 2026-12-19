@@ -166,8 +166,23 @@ export function createMemoryStore(opts: { now?: () => Date } = {}): MemoryStore 
         .slice(0, limit)
         .map((m) => ({ ...m }));
     },
-    async addMemory(agentId, memory: { kind: MemoryKind; content: string; importance: number; source: string }) {
-      memories.push({ id: nextId("mem"), agentId, createdAt: now(), ...memory });
+    async addMemory(
+      agentId,
+      memory: {
+        kind: MemoryKind;
+        content: string;
+        importance: number;
+        source: string;
+        compactedFrom?: number | null;
+      },
+    ) {
+      memories.push({
+        id: nextId("mem"),
+        agentId,
+        createdAt: now(),
+        ...memory,
+        compactedFrom: memory.compactedFrom ?? null,
+      });
     },
 
     async logMessage(msg) {

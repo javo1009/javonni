@@ -45,6 +45,44 @@ test("an empty message can't be sent", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
 });
 
+test("streams chat events live and falls back to the server action if streaming fails", async ({ page }) => {
+  await login(page, "admin@ascent.demo");
+  await page.goto("/admin/agents");
+
+  const streamedText = `streamed ${Date.now()}`;
+  const responsePromise = page.waitForResponse(
+    (res) => res.url().includes("/api/admin/agents/chat") && res.request().method() === "POST",
+  );
+  await page.getByLabel("Your message").fill(streamedText);
+  await page.getByRole("button", { name: "Send" }).click();
+
+  const response = await responsePromise;
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-type"]).toContain("text/event-stream");
+  const body = await response.text();
+  const startedIdx = body.indexOf("event: agent_started");
+  const replyIdx = body.indexOf("event: reply");
+  const doneIdx = body.indexOf("event: done");
+  expect(startedIdx).toBeGreaterThanOrEqual(0);
+  expect(replyIdx).toBeGreaterThan(startedIdx);
+  expect(doneIdx).toBeGreaterThan(replyIdx);
+
+  await expect(page.getByRole("log", { name: "Conversation" })).toContainText(
+    `Fake reply: ${streamedText}`,
+  );
+
+  // If the streaming endpoint is unavailable, ChatPanel falls back to sendToSuperAgent.
+  await page.route("**/api/admin/agents/chat", (route) =>
+    route.fulfill({ status: 503, body: "unavailable" }),
+  );
+  const fallbackText = `fallback ${Date.now()}`;
+  await page.getByLabel("Your message").fill(fallbackText);
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("log", { name: "Conversation" })).toContainText(
+    `Fake reply: ${fallbackText}`,
+  );
+});
+
 test("non-admins are turned away from /admin/agents", async ({ page }) => {
   await page.goto("/admin/agents");
   await expect(page).toHaveURL(/\/login/);

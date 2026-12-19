@@ -424,6 +424,8 @@ export const agentMemories = pgTable(
     content: text("content").notNull(),
     importance: integer("importance").notNull().default(3),
     source: text("source").notNull().default("chat"),
+    /** Number of original memories merged into this one (null for non-compacted memories). */
+    compactedFrom: integer("compacted_from"),
     createdAt: createdAt(),
   },
   (t) => [index("agent_memories_agent_idx").on(t.agentId, t.createdAt)],

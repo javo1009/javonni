@@ -36,6 +36,7 @@ export const toMemoryItem = (r: MemoryRow): MemoryItem => ({
   content: r.content,
   importance: r.importance,
   source: r.source,
+  compactedFrom: r.compactedFrom ?? null,
   createdAt: r.createdAt,
 });
 
@@ -120,6 +121,7 @@ export function createDbStore(db: Db): AgentStore {
         content: memory.content,
         importance: memory.importance,
         source: memory.source,
+        compactedFrom: memory.compactedFrom ?? null,
       });
     },
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { startTransition, useRef, useState, useTransition } from "react";
 import { sendToSuperAgent } from "@/app/actions/agents";
 import {
@@ -12,6 +13,7 @@ import {
   FormError,
   Textarea,
 } from "@/components/ui";
+import { createSseParser } from "@/domain/agents/stream";
 import type { ChatResult } from "@/services/agents/api-types";
 
 /** One line of the stored conversation between you and the Super Agent (plain JSON from the server). */
@@ -21,6 +23,18 @@ export type ChatLine = {
   name: string;
   content: string;
   time: string;
+  provider: string | null;
+};
+
+type LiveStep = {
+  key: string;
+  agentName: string;
+  text: string;
+};
+
+type StreamedReply = {
+  agentName: string;
+  content: string;
   provider: string | null;
 };
 
@@ -71,20 +85,21 @@ function Trace({ result }: { result: ChatResult }) {
 }
 
 export function ChatPanel({ history }: { history: ChatLine[] }) {
+  const router = useRouter();
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<ChatResult | null>(null);
+  const [streamedReply, setStreamedReply] = useState<StreamedReply | null>(null);
+  const [liveSteps, setLiveSteps] = useState<LiveStep[]>([]);
   const [sent, setSent] = useState<string | null>(null);
+  const [lastSent, setLastSent] = useState<string | null>(null);
+  const [streaming, setStreaming] = useState(false);
   const [pending, start] = useTransition();
   const formRef = useRef<HTMLFormElement>(null);
 
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const text = message.trim();
-    if (!text || pending) return;
-    setError(undefined);
-    setResult(null);
-    setSent(text);
+  const busy = streaming || pending;
+
+  async function runServerActionFallback(text: string) {
     start(async () => {
       let next: { result?: ChatResult; error?: string };
       try {
@@ -100,6 +115,7 @@ export function ChatPanel({ history }: { history: ChatLine[] }) {
         setSent(null);
         setError(next.error);
         if (next.result) {
+          setLastSent(text);
           setResult(next.result);
           setMessage("");
         }
@@ -107,13 +123,148 @@ export function ChatPanel({ history }: { history: ChatLine[] }) {
     });
   }
 
-  // The reply is rendered from `result` right away; hide its stored copy so it isn't shown twice.
-  const shown =
-    result && history.length > 0 && !history[history.length - 1].fromYou
-      ? history[history.length - 1].content === result.reply
-        ? history.slice(0, -1)
-        : history
-      : history;
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const text = message.trim();
+    if (!text || busy) return;
+
+    setError(undefined);
+    setResult(null);
+    setStreamedReply(null);
+    setLiveSteps([]);
+    setLastSent(null);
+    setSent(text);
+    setStreaming(true);
+
+    let receivedEvents = 0;
+    let sawTerminal = false;
+    let stepIndex = 0;
+
+    try {
+      const res = await fetch("/api/admin/agents/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify({ message: text }),
+      });
+
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+        setSent(null);
+        setStreaming(false);
+        setError(payload?.error ?? "Unable to send that message.");
+        return;
+      }
+
+      const contentType = res.headers.get("content-type") ?? "";
+      if (!res.ok || !res.body || !contentType.includes("text/event-stream")) {
+        throw new Error("Streaming endpoint unavailable");
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      const parser = createSseParser<ChatResult>((ev) => {
+        receivedEvents += 1;
+        switch (ev.type) {
+          case "agent_started": {
+            const key = `start-${stepIndex++}`;
+            setLiveSteps((prev) => [
+              ...prev,
+              { key, agentName: ev.agentName, text: "started working…" },
+            ]);
+            break;
+          }
+          case "delegated": {
+            const key = `del-${stepIndex++}`;
+            const verb = ev.spawned ? "spawned and delegated to" : "delegated to";
+            setLiveSteps((prev) => [
+              ...prev,
+              { key, agentName: ev.fromAgent, text: `${verb} ${ev.toAgent}: ${ev.task}` },
+            ]);
+            break;
+          }
+          case "reply": {
+            setStreamedReply({
+              agentName: ev.agentName,
+              content: ev.reply,
+              provider: ev.provider,
+            });
+            break;
+          }
+          case "done": {
+            sawTerminal = true;
+            setSent(null);
+            setLastSent(text);
+            setStreamedReply(null);
+            setResult(ev.result);
+            setMessage("");
+            startTransition(() => {
+              router.refresh();
+            });
+            break;
+          }
+          case "error": {
+            sawTerminal = true;
+            setSent(null);
+            setStreamedReply(null);
+            setError(ev.error);
+            startTransition(() => {
+              router.refresh();
+            });
+            break;
+          }
+        }
+      });
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        parser.push(decoder.decode(value, { stream: true }));
+      }
+      parser.push(decoder.decode());
+      parser.flush();
+
+      setStreaming(false);
+
+      if (!sawTerminal) {
+        if (receivedEvents === 0) {
+          await runServerActionFallback(text);
+        } else {
+          setSent(null);
+          setError("The live stream ended before finishing. Refresh to check the result.");
+        }
+      }
+    } catch {
+      setStreaming(false);
+      if (receivedEvents === 0 && !sawTerminal) {
+        await runServerActionFallback(text);
+      } else if (!sawTerminal) {
+        setSent(null);
+        setError("The live connection dropped. Refresh to check the result.");
+      }
+    }
+  }
+
+  const latestLine = history.length > 0 ? history[history.length - 1] : null;
+  const activeReply = result?.reply ?? streamedReply?.content ?? null;
+  const historyHasReply =
+    activeReply !== null &&
+    latestLine !== null &&
+    !latestLine.fromYou &&
+    latestLine.content === activeReply;
+
+  // Hide the stored copy of the active reply so it isn't shown twice.
+  const shown = historyHasReply ? history.slice(0, -1) : history;
+
+  // Show the local user bubble while in-flight, or after done until refreshed history includes it.
+  const showUserBubble = sent ?? (result && lastSent && !historyHasReply ? lastSent : null);
+
+  const latestStatus =
+    liveSteps.length > 0
+      ? `${liveSteps[liveSteps.length - 1].agentName} ${liveSteps[liveSteps.length - 1].text}`
+      : "The Super Agent is working on it… this can take up to a minute.";
 
   return (
     <Card aria-labelledby="chat-h">
@@ -129,7 +280,7 @@ export function ChatPanel({ history }: { history: ChatLine[] }) {
           tabIndex={0}
           className="max-h-[28rem] overflow-y-auto rounded-lg border border-border bg-surface-2/40 p-3"
         >
-          {shown.length === 0 && !sent && !result ? (
+          {shown.length === 0 && !showUserBubble && !activeReply ? (
             <p className="py-6 text-center text-sm text-ink-2">
               No messages yet. Say hello to get started.
             </p>
@@ -138,29 +289,29 @@ export function ChatPanel({ history }: { history: ChatLine[] }) {
               {shown.map((l) => (
                 <Bubble key={l.id} line={l} />
               ))}
-              {sent && (
+              {showUserBubble && (
                 <Bubble
                   line={{
                     id: "sending",
                     fromYou: true,
                     name: "You",
-                    content: sent,
+                    content: showUserBubble,
                     time: "",
                     provider: null,
                   }}
                 />
               )}
-              {result && (
+              {activeReply && (
                 <Bubble
                   line={{
                     id: "latest",
                     fromYou: false,
-                    name: "Super Agent",
-                    content: result.reply,
+                    name: streamedReply?.agentName ?? "Super Agent",
+                    content: activeReply,
                     time: "just now",
-                    provider:
-                      [...result.trace].reverse().find((t) => t.provider)
-                        ?.provider ?? null,
+                    provider: result
+                      ? ([...result.trace].reverse().find((t) => t.provider)?.provider ?? null)
+                      : (streamedReply?.provider ?? null),
                   }}
                 />
               )}
@@ -169,10 +320,25 @@ export function ChatPanel({ history }: { history: ChatLine[] }) {
         </div>
 
         <div aria-live="polite" className="space-y-2">
-          {pending && (
-            <p className="text-sm text-ink-2" role="status">
-              The Super Agent is working on it… this can take up to a minute.
-            </p>
+          {busy && (
+            <div className="space-y-1.5 rounded-lg border border-border bg-surface-2/40 px-3 py-2">
+              <p className="text-sm text-ink-2" role="status">
+                {latestStatus}
+              </p>
+              {liveSteps.length > 0 && (
+                <ol
+                  data-testid="live-stream-steps"
+                  className="space-y-1 text-xs text-ink-2"
+                >
+                  {liveSteps.map((step) => (
+                    <li key={step.key}>
+                      <span className="font-semibold text-ink">{step.agentName}</span>{" "}
+                      <span>{step.text}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
           )}
           {result?.levelUps.map((l) => (
             <Banner
@@ -225,7 +391,7 @@ export function ChatPanel({ history }: { history: ChatLine[] }) {
               }}
               maxLength={MAX_LENGTH}
               required
-              disabled={pending}
+              disabled={busy}
               placeholder="Ask for a plan, a summary, or something to research…"
               aria-describedby="agent-message-hint"
             />
@@ -237,10 +403,10 @@ export function ChatPanel({ history }: { history: ChatLine[] }) {
           <FormError message={error} />
           <Button
             type="submit"
-            disabled={pending || message.trim().length === 0}
-            aria-busy={pending}
+            disabled={busy || message.trim().length === 0}
+            aria-busy={busy}
           >
-            {pending ? "Working…" : "Send"}
+            {busy ? "Working…" : "Send"}
           </Button>
         </form>
       </CardBody>

@@ -1,3 +1,4 @@
+import type { ChatStreamEvent } from "@/domain/agents/stream";
 import type { AgentNode, MemoryItem, ProviderId } from "@/domain/agents/types";
 
 // Shapes returned by the public service API (services/agents/index.ts).
@@ -68,5 +69,26 @@ export type ChatResult = {
 };
 
 export type AgentMemoryView = Pick<MemoryItem, "kind" | "content" | "importance" | "source"> & {
+  compactedFrom: number | null;
   createdAt: string;
+};
+
+export type AgentChatStreamEvent = ChatStreamEvent<ChatResult>;
+
+export type AgentCompactionOutcome = {
+  agentId: string;
+  agentName: string;
+  status: "skipped" | "dry-run" | "compacted" | "failed";
+  totalMemories: number;
+  compactedFrom: number;
+  createdCount: number;
+  provider: ProviderId | null;
+  reason?: string;
+};
+
+export type CompactionReport = {
+  dryRun: boolean;
+  agents: AgentCompactionOutcome[];
+  totalCompactedFrom: number;
+  totalCreated: number;
 };

@@ -23,8 +23,11 @@ import type {
 } from "./api-types";
 import { createProviders, usesCliTransport } from "./providers";
 import { createRouter } from "./router";
-import { runTurn, type RuntimeDeps } from "./runtime";
+import { runTurn, type RuntimeDeps, type RunTurnOptions } from "./runtime";
 import { createDbStore } from "./store";
+
+export { compactMemories, type CompactMemoriesOptions } from "./compaction";
+export type { AgentCompactionOutcome, CompactionReport } from "./api-types";
 
 // Public, admin-only service API for the agent ecosystem. Every function authorizes
 // the actor itself; nothing here is reachable by teachers or students.
@@ -77,6 +80,7 @@ export async function chat(
   actor: Actor,
   message: string,
   deps?: RuntimeDeps,
+  opts?: RunTurnOptions,
 ): Promise<ChatResult> {
   assertAdmin(actor);
   const text = (message ?? "").trim();
@@ -89,7 +93,7 @@ export async function chat(
     entityId: null,
     meta: { chars: text.length },
   });
-  return runTurn(deps ?? createRuntimeDeps(db), text);
+  return runTurn(deps ?? createRuntimeDeps(db), text, opts);
 }
 
 const isDeps = (v: unknown): v is RuntimeDeps =>
@@ -236,6 +240,7 @@ export async function getAgentMemories(
     content: m.content,
     importance: m.importance,
     source: m.source,
+    compactedFrom: m.compactedFrom ?? null,
     createdAt: m.createdAt.toISOString(),
   }));
 }
