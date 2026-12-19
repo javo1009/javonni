@@ -10,7 +10,7 @@ Branch: `claude/nifty-planck-5un9jk`. No pull request has been opened; do not op
 
 The administrator landing page at `/admin` is now Agent World. Its deep link is `/admin/agents/world`. The original tracker administration UI now lives in the separate repository `javo1009/ascent-cfa-admin`. Administrator accounts, the live office and the agent hierarchy are separate tabs. Student and teacher areas use their existing logins.
 
-Apply migrations through 0007 before startup. See [Agent World in the README](../../README.md#agent-world) for the daily review schedule, shared lessons and offline delegation demo. The authenticated world endpoint uses per-turn leases and task events. A daily review archives an agent and transfers its active team in one transaction. Never hard-delete an agent to implement retirement.
+Apply migrations through 0009 before startup. See [Agent World in the README](../../README.md#agent-world) for the daily review schedule, shared lessons and offline delegation demo. The authenticated world endpoint uses per-turn leases and task events. A daily review archives an agent and transfers its active team in one transaction. Never hard-delete an agent to implement retirement.
 
 - **One Super Agent** is the only thing the admin talks to. It can spawn and delegate to sub-agents. Messages only travel
   parent to child and back; siblings never talk, and only the root talks to the user.
@@ -72,7 +72,8 @@ Layering follows the rest of the repo: pure logic in `domain`, database and orch
   `src/app/admin/agents/*`, `src/components/agents/*` (including `adoption-runs.tsx`): the page and streaming chat.
 - `scripts/weekly-trending.ts`, `scripts/agents-compact.ts`, `scripts/agents-doctor.ts`: weekly job, memory compaction job, and setup check.
 - Database: `src/db/schema.ts`; migrations `drizzle/0003_agents.sql` (tables), `drizzle/0004_remove_deepseek.sql`,
-  `drizzle/0005_memory_compaction.sql` (`agent_memories.compacted_from`), and `drizzle/0006_adoption_runs.sql` (`adoption_runs`).
+  `drizzle/0005`–`0008` (Agent World, turn scoping, history references, research) and `drizzle/0009_agents_compaction_adoption_runs.sql`
+  (`agent_memories.compacted_from` and the `adoption_runs` table).
 - Tests: `src/domain/agents/__tests__/`, `src/services/agents/__tests__/` (`memory-store.ts` is an in-memory `AgentStore`),
   `e2e/agents.spec.ts` (plus `e2e/fake-github-preload.mjs` for E2E-only GitHub mocking).
 
