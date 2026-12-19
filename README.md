@@ -101,6 +101,8 @@ Handouts, student uploads and feedback files are stored in Postgres (`bytea`): 4
 
 ## Agents (Super Agent ecosystem)
 
+New to this part of the project, or continuing it in another tool? Start with [docs/agents/HANDOFF.md](docs/agents/HANDOFF.md).
+
 Admins can chat with a **Super Agent** at `/admin/agents`. It plans the work and may delegate to specialist sub-agents, which it can also create itself.
 
 - **Hierarchy.** One root (the Super Agent) with child agents in a tree. You talk only to the root; agents talk only to their direct parent or child, never to siblings. Delegation answers come back to the parent for one synthesis step.
