@@ -318,8 +318,7 @@ export default async function QuestionBankPage({
             mod && modCount === 0 && !search && !difficulty ? (
               <EmptyState title="No questions yet for this chapter">
                 Homework can&apos;t include auto-marked questions from it. You
-                can still assign file or written work. Admins add questions
-                under Admin → Question coverage.
+                can still assign file or written work.
               </EmptyState>
             ) : (
               <EmptyState

@@ -93,9 +93,17 @@ test("the teacher sees how each student is pacing", async ({ page }) => {
   await logout(page);
 });
 
-test("the admin sees platform health", async ({ page }) => {
+test("the admin workspace is dedicated to agents and administrator access", async ({ page }) => {
   await login(page, "admin@ascent.demo");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await page.getByRole("link", { name: "Question coverage", exact: true }).click();
-  await expect(page.getByText(/quantitative methods/i).first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Agent World" })).toBeVisible();
+  for (const section of await page.locator("header, nav, footer, h1").all()) {
+    await expect(section).not.toContainText(/\bCFA\b|curriculum|question coverage|study tracker/i, { useInnerText: true });
+  }
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /Agent World/);
+  await page.getByRole("link", { name: "Administrators" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Administrators" })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(/\b(teacher|student|CFA)\b/i, { useInnerText: true });
+  for (const path of ["curriculum", "coverage", "coverage/export", "coverage/template"]) {
+    expect((await page.request.get(`/admin/${path}`)).status()).toBe(404);
+  }
 });

@@ -21,7 +21,7 @@ export default function AdminError({
           <div className="flex flex-wrap justify-center gap-2">
             <Button onClick={reset}>Try again</Button>
             <ButtonLink href="/admin" variant="secondary">
-              Back to admin overview
+              Back to Agent World
             </ButtonLink>
           </div>
         }

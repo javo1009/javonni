@@ -1,23 +1,19 @@
 "use server";
 
-// Admin write actions: accounts and the question-bank CSV import. Authorization lives in services/admin.ts.
-
+import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import * as z from "zod";
-import { QUESTION_CSV } from "@/domain/question-csv";
+import { users } from "@/db/schema";
 import { runAction, type ActionResult } from "@/server/action";
 import { adminContext } from "@/server/context";
 import {
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
   createAccount,
-  importQuestions,
-  previewQuestionImport,
   resetUserPassword,
   setUserDisabled,
-  type ImportPreview,
-  type ImportResult,
 } from "@/services/admin";
+import { NotFoundError, type Db } from "@/services/types";
 
 const refresh = () => revalidatePath("/admin", "layout");
 const bad = (e: z.ZodError): ActionResult<never> => ({
@@ -34,7 +30,7 @@ const password = z
     error: `Use at most ${MAX_PASSWORD_LENGTH} characters.`,
   });
 
-const CreateSchema = z.object({
+const CreateSchema = z.strictObject({
   name: z
     .string()
     .trim()
@@ -45,22 +41,32 @@ const CreateSchema = z.object({
     .trim()
     .max(254, { error: "That email is too long." })
     .pipe(z.email({ error: "Enter a valid email address." })),
-  role: z.enum(["student", "teacher", "admin"], { error: "Pick a role." }),
   password,
 });
 
 export async function createAccountAction(
   input: z.input<typeof CreateSchema>,
-): Promise<ActionResult<{ email: string; role: string }>> {
+): Promise<ActionResult<{ email: string }>> {
   const { actor, db } = await adminContext();
   const p = CreateSchema.safeParse(input);
   if (!p.success) return bad(p.error);
   const r = await runAction(async () => {
-    const u = await createAccount(db, actor, p.data);
-    return { email: u.email, role: u.role };
+    const u = await createAccount(db, actor, { ...p.data, role: "admin" });
+    return { email: u.email };
   });
   if (r.ok) refresh();
   return r;
+}
+
+// The general account services accept all roles. Check the target independently
+// of the list filter, including disabled admins so they can be re-enabled.
+async function requireAdministrator(db: Db, userId: string) {
+  const [account] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.id, userId), eq(users.role, "admin")))
+    .limit(1);
+  if (!account) throw new NotFoundError("Administrator account not found.");
 }
 
 export async function setUserDisabledAction(
@@ -75,9 +81,10 @@ export async function setUserDisabledAction(
     })
     .safeParse({ userId, disabled });
   if (!p.success) return bad(p.error);
-  const r = await runAction(() =>
-    setUserDisabled(db, actor, p.data.userId, p.data.disabled),
-  );
+  const r = await runAction(async () => {
+    await requireAdministrator(db, p.data.userId);
+    return setUserDisabled(db, actor, p.data.userId, p.data.disabled);
+  });
   if (r.ok) refresh();
   return r;
 }
@@ -94,42 +101,10 @@ export async function resetPasswordAction(
     })
     .safeParse({ userId, password: newPassword });
   if (!p.success) return bad(p.error);
-  const r = await runAction(() =>
-    resetUserPassword(db, actor, p.data.userId, p.data.password),
-  );
-  if (r.ok) refresh();
-  return r;
-}
-
-// ------------------------------------------------------------- question CSV
-
-// The file is read in the browser and sent as text, so this stays far below the 4.5 MB action body limit.
-const CsvSchema = z.object({
-  csv: z
-    .string({ error: "Choose a CSV file first." })
-    .min(1, { error: "The file is empty." })
-    .max(QUESTION_CSV.maxBytes * 2, { error: "That file is too large." }),
-});
-
-export async function previewQuestionImportAction(input: {
-  csv: string;
-}): Promise<ActionResult<ImportPreview>> {
-  const { actor, db } = await adminContext();
-  const p = CsvSchema.safeParse(input);
-  if (!p.success) return bad(p.error);
-  return runAction(() => previewQuestionImport(db, actor, p.data.csv));
-}
-
-export async function importQuestionsAction(input: {
-  csv: string;
-  skipInvalid: boolean;
-}): Promise<ActionResult<ImportResult>> {
-  const { actor, db } = await adminContext();
-  const p = CsvSchema.extend({ skipInvalid: z.boolean() }).safeParse(input);
-  if (!p.success) return bad(p.error);
-  const r = await runAction(() =>
-    importQuestions(db, actor, p.data.csv, { skipInvalid: p.data.skipInvalid }),
-  );
+  const r = await runAction(async () => {
+    await requireAdministrator(db, p.data.userId);
+    return resetUserPassword(db, actor, p.data.userId, p.data.password);
+  });
   if (r.ok) refresh();
   return r;
 }

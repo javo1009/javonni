@@ -168,7 +168,7 @@ export function buildScoutPrompt(repo: TrendingRepo, readme: string): string {
     "Your job: from the README below, work out",
     "1. what the repository does,",
     "2. why it is popular,",
-    "3. three concrete ideas that could be applied to this project (Ascent, a study tracker for CFA Level I candidates and their teachers, built with Next.js, Postgres and TypeScript).",
+    "3. three concrete ideas that could be applied to this project (Agent World, an AI operations workspace built with Next.js, Postgres and TypeScript).",
     "",
     "Answer ONLY with your normal JSON reply format. Put the whole write-up (short, plain text) in `reply`. Leave `delegate` and `spawn` empty. You may add up to two `memory` entries with `kind` \"lesson\".",
     "",

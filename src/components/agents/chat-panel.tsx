@@ -230,7 +230,7 @@ export function ChatPanel({ history }: { history: ChatLine[] }) {
               aria-describedby="agent-message-hint"
             />
             <p id="agent-message-hint" className="text-xs text-ink-3">
-              Don&apos;t include student or teacher personal details. Press Ctrl
+              Keep personal data and secrets out of chat. Press Ctrl
               or ⌘ + Enter to send. {message.length}/{MAX_LENGTH}
             </p>
           </div>

@@ -28,11 +28,13 @@ export function Logo({ subtitle }: { subtitle?: string }) {
 export function AppShell({
   user,
   areaLabel,
+  showStudyFooter = true,
   actions,
   children,
 }: {
   user: { name: string; role: string };
   areaLabel: string;
+  showStudyFooter?: boolean;
   /** Extra controls in the top bar, before the account controls (e.g. a class switcher). */
   actions?: ReactNode;
   children: ReactNode;
@@ -60,9 +62,9 @@ export function AppShell({
         </div>
       </header>
       <main id="main">{children}</main>
-      <footer className="mt-9 border-t border-border pb-10 pt-5 text-xs text-ink-3">
+      {showStudyFooter && <footer className="mt-9 border-t border-border pb-10 pt-5 text-xs text-ink-3">
         Ascent is an independent study tool and is not affiliated with CFA Institute. CFA® and Chartered Financial Analyst® are trademarks owned by CFA Institute.
-      </footer>
+      </footer>}
     </div>
   );
 }

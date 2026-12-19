@@ -116,7 +116,7 @@ export function UserActions({
       <Dialog
         open={dialog === "disable"}
         onClose={close}
-        title={`Disable ${name}?`}
+        title={`Disable administrator ${name}?`}
         description={`${email} will be signed out on their next request and can't sign in until you enable the account again. Their data is kept.`}
       >
         <FormError message={error} />
@@ -142,7 +142,7 @@ export function UserActions({
         description={
           done
             ? undefined
-            : `Set a new temporary password for ${email}. Their current password stops working immediately.`
+            : `Set a new temporary administrator password for ${email}. Their current password stops working immediately.`
         }
       >
         {done ? (

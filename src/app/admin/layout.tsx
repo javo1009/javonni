@@ -1,30 +1,25 @@
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { AppShell, TabNav, type NavItem } from "@/components/shell/app-shell";
 import { requireRole } from "@/server/dal";
 
+export const metadata: Metadata = {
+  title: { default: "Agent World", template: "%s · Ascent" },
+  description: "Coordinate your AI team, inspect assignments and review lessons in Agent World.",
+};
+
 const NAV: NavItem[] = [
-  { href: "/admin", label: "Overview", exact: true },
-  { href: "/admin/users", label: "Users" },
-  { href: "/admin/curriculum", label: "Curriculum" },
-  { href: "/admin/coverage", label: "Question coverage" },
-  { href: "/admin/agents", label: "Agents" },
+  { href: "/admin", label: "Office", exact: true, alias: "/admin/agents/world" },
+  { href: "/admin/agents", label: "Agents", exact: true },
+  { href: "/admin/users", label: "Administrators" },
 ];
 
-export default async function AdminLayout({
-  children,
-}: {
-  children: ReactNode;
-}) {
+export default async function AdminLayout({ children }: { children: ReactNode }) {
   const user = await requireRole("admin");
   return (
-    <AppShell user={user} areaLabel="Admin · CFA® Level I study tracker">
-      <div className="pt-0">
-        <TabNav
-          items={NAV}
-          label="Admin · CFA® Level I study tracker sections"
-        />
-        {children}
-      </div>
+    <AppShell user={user} areaLabel="Agent operations" showStudyFooter={false}>
+      <TabNav items={NAV} label="Agent workspace" />
+      {children}
     </AppShell>
   );
 }

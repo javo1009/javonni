@@ -22,16 +22,9 @@ import {
 import { formatDateTime, plural } from "@/lib/format";
 import { adminContext } from "@/server/context";
 import { listUsers, type AccountStatus } from "@/services/admin";
-import type { Role } from "@/services/types";
 
-export const metadata: Metadata = { title: "Users" };
+export const metadata: Metadata = { title: "Administrators" };
 
-const ROLES: Role[] = ["student", "teacher", "admin"];
-const ROLE_LABEL: Record<Role, string> = {
-  student: "Student",
-  teacher: "Teacher",
-  admin: "Admin",
-};
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 export default async function UsersPage({
@@ -39,8 +32,6 @@ export default async function UsersPage({
 }: PageProps<"/admin/users">) {
   const sp = await searchParams;
   const { actor, db, user } = await adminContext();
-  const roleRaw = one(sp.role);
-  const role = ROLES.includes(roleRaw as Role) ? (roleRaw as Role) : undefined;
   const statusRaw = one(sp.status);
   const status: AccountStatus | undefined =
     statusRaw === "active" || statusRaw === "disabled" ? statusRaw : undefined;
@@ -48,16 +39,15 @@ export default async function UsersPage({
   const pageRaw = Number(one(sp.page));
   const list = await listUsers(db, actor, {
     q,
-    role,
+    role: "admin",
     status,
     page: Number.isFinite(pageRaw) ? pageRaw : 1,
   });
-  const filtered = !!(q || role || status);
+  const filtered = !!(q || status);
 
   const href = (page: number) => {
     const p = new URLSearchParams();
     if (q) p.set("q", q);
-    if (role) p.set("role", role);
     if (status) p.set("status", status);
     if (page > 1) p.set("page", String(page));
     const s = p.toString();
@@ -70,15 +60,15 @@ export default async function UsersPage({
     <>
       <PageHeader
         eyebrow="Admin"
-        title="Users"
-        description="Create teacher, admin and student accounts, reset passwords, and switch accounts off. Disabling signs someone out on their next request and keeps their data."
+        title="Administrators"
+        description="Manage access to the agent workspace. Disabling an administrator signs them out on their next request and keeps their data."
       />
 
       <Card className="mb-6" aria-labelledby="create-h">
         <CardHeader
           id="create-h"
-          title="Create an account"
-          subtitle="You choose a temporary password and pass it on privately. Teachers can sign in straight away."
+          title="Create an administrator"
+          subtitle="Administrators can manage agents and other accounts. Share the temporary password privately."
         />
         <CardBody>
           <CreateAccountForm />
@@ -90,11 +80,11 @@ export default async function UsersPage({
           id="list-h"
           className="mb-3 text-xl font-semibold tracking-tight text-ink"
         >
-          All accounts
+          Administrator accounts
         </h2>
         <Form
           action="/admin/users"
-          className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_10rem_auto] sm:items-end"
+          className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end"
           aria-label="Filter accounts"
         >
           <div className="space-y-1.5">
@@ -108,22 +98,6 @@ export default async function UsersPage({
               defaultValue={q}
               maxLength={100}
             />
-          </div>
-          <div className="space-y-1.5">
-            <label
-              htmlFor="role"
-              className="block text-sm font-medium text-ink"
-            >
-              Filter by role
-            </label>
-            <Select id="role" name="role" defaultValue={role ?? ""}>
-              <option value="">All roles</option>
-              {ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {ROLE_LABEL[r]}
-                </option>
-              ))}
-            </Select>
           </div>
           <div className="space-y-1.5">
             <label
@@ -169,8 +143,7 @@ export default async function UsersPage({
               </ButtonLink>
             }
           >
-            Try a different name or email, or loosen the role and status
-            filters.
+            Try a different name or email, or clear the status filter.
           </EmptyState>
         ) : (
           <TableWrap label="Accounts">
@@ -180,12 +153,6 @@ export default async function UsersPage({
                 <tr>
                   <th scope="col" className={th}>
                     Name
-                  </th>
-                  <th scope="col" className={th}>
-                    Role
-                  </th>
-                  <th scope="col" className={`${th} text-right`}>
-                    Classes
                   </th>
                   <th scope="col" className={th}>
                     Created
@@ -201,10 +168,7 @@ export default async function UsersPage({
               <tbody className="divide-y divide-border max-sm:block">
                 {list.rows.map((u) => {
                   const self = u.id === user.id;
-                  const lastAdmin =
-                    u.role === "admin" &&
-                    !u.disabledAt &&
-                    list.activeAdmins <= 1;
+                  const lastAdmin = !u.disabledAt && list.activeAdmins <= 1;
                   const cannotDisable = self
                     ? "You can't disable yourself"
                     : lastAdmin
@@ -226,12 +190,6 @@ export default async function UsersPage({
                           {u.email}
                         </p>
                       </th>
-                      <td className={`${td} max-sm:py-1`}>
-                        {ROLE_LABEL[u.role]}
-                      </td>
-                      <td className={`${td} tabular text-right max-sm:hidden`}>
-                        {u.role === "admin" ? "—" : u.classes}
-                      </td>
                       <td
                         className={`${td} whitespace-nowrap text-ink-2 max-sm:hidden`}
                       >

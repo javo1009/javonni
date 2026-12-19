@@ -9,11 +9,13 @@ export type NavItem = {
   label: string;
   /** Only highlight on an exact path match (for section roots like /student). */
   exact?: boolean;
+  alias?: string;
   /** A small count shown beside the label (e.g. open homework). */
   badge?: number | string;
 };
 
 function isActive(path: string, item: NavItem) {
+  if (item.alias === path) return true;
   return item.exact ? path === item.href : path === item.href || path.startsWith(item.href + "/");
 }
 
