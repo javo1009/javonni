@@ -8,7 +8,7 @@ Branch: `claude/nifty-planck-5un9jk`. No pull request has been opened; do not op
 
 ## What was built
 
-The administrator landing page at `/admin` is now Agent World. Its deep link is `/admin/agents/world`. The original tracker administration UI is preserved at `archive/cfa-admin` (4434b26). Administrator accounts, the live office and the agent hierarchy are separate tabs. Student and teacher areas use their existing logins.
+The administrator landing page at `/admin` is now Agent World. Its deep link is `/admin/agents/world`. The original tracker administration UI now lives in the separate repository `javo1009/ascent-cfa-admin`. Administrator accounts, the live office and the agent hierarchy are separate tabs. Student and teacher areas use their existing logins.
 
 Apply migrations through 0007 before startup. See [Agent World in the README](../../README.md#agent-world) for the daily review schedule, shared lessons and offline delegation demo. The authenticated world endpoint uses per-turn leases and task events. A daily review archives an agent and transfers its active team in one transaction. Never hard-delete an agent to implement retirement.
 

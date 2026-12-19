@@ -1,6 +1,6 @@
 # Ascent
 
-**Agent World** is the administrator workspace. Open `/admin` to see the live office and coordinate specialist agents. The original study administration panel is preserved on the [archive/cfa-admin branch](https://github.com/javo1009/javonni/tree/archive/cfa-admin). Student and teacher areas remain available with their own logins.
+**Agent World** is the administrator workspace. Open `/admin` to see the live office and coordinate specialist agents. The original study administration panel (overview, curriculum, question coverage and CSV import) now lives in its own repository, [javo1009/ascent-cfa-admin](https://github.com/javo1009/ascent-cfa-admin). Student and teacher areas remain available with their own logins.
 
 Ascent is a study tracker for CFA® Level I candidates and the teachers who prepare them. Students track all 102 modules of the 2027 curriculum, their study hours and mock exams against a plan, and see at a glance whether they are ahead or behind. Teachers see how every student is pacing and send **homework as files**: upload a worksheet, students download it, complete it and upload their work, and the teacher marks it and sends feedback back.
 
@@ -225,7 +225,7 @@ Import the repository in Vercel, connect a Neon Postgres database (Storage), set
 
 ## Known limitations
 
-- Practice questions are a small original set. The legacy CSV import interface lives on the archive branch.
+- Practice questions are a small original set. The legacy CSV import interface lives in the ascent-cfa-admin repository.
 - Resetting a password does not sign out existing sessions (sessions are stateless 7-day tokens), and there is no self-service password change, password reset email or email verification.
 - No rate limiting yet (see Security notes).
 - Homework files live in the database; for larger files move storage to an object store (only `src/services/files.ts` touches the bytes).
