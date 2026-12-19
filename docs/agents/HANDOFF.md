@@ -26,9 +26,13 @@ A Super Agent ecosystem inside the Ascent app, for admins only, at `/admin/agent
   `reply`, `done`, `error`) to `/admin/agents` via an optional `onEvent` callback on `runTurn` / `chat`, keeping the
   per-turn limits (12 LLM calls, depth 3, wall-clock deadline) unchanged. `ChatPanel` falls back to the
   `sendToSuperAgent` server action if streaming fails before events arrive.
-- **Weekly job.** `npm run agents:weekly` finds the most-starred GitHub repository created in the last 7 days that was
-  not adopted before. A "Research Scout" agent reads its README, writes a summary and ideas, and stores them as
-  memory. "Adopt" means study and remember only: nothing is forked, vendored or run.
+- **Weekly job & manual run (Adoption v2).** `npm run agents:weekly` (trigger `"cron"`) and the admin-only
+  **Run adoption now** button on `/admin/agents` (trigger `"manual"`, advisory-locked with a 10-minute cooldown)
+  find the most-starred GitHub repository created in the last 7 days matching `SelectionPolicy` (min stars,
+  exclude forks/archived/disabled, require description, exclude awesome/list repos, optional language allow-list,
+  topic deny-list, and min README length). Every run is recorded in `adoption_runs` (redacted errors, max 500 chars),
+  and the last 10 runs are shown on `/admin/agents`. "Adopt" means study and remember only: nothing is forked,
+  vendored or run.
 - **Hard limits per turn.** At most 12 model calls, depth 3, a wall-clock deadline. A turn that hits a limit returns a
   partial answer instead of looping.
 
@@ -52,22 +56,23 @@ Layering follows the rest of the repo: pure logic in `domain`, database and orch
 - `src/domain/agents/`: pure and unit-tested. `types.ts` (shared contract), `protocol.ts` (the JSON every agent answers
   with, `parseAgentReply`), `gamification.ts`, `failover.ts` (`classifyError`, cooldowns), `hierarchy.ts`, `memory.ts`
   (recall, `compactionCandidates`, `planAgentCompaction`, prompt/parser helpers), `stream.ts` (SSE event contract,
-  formatter and incremental parser), `trending.ts` (GitHub query and repo picking).
+  formatter and incremental parser), `trending.ts` (GitHub query, `SelectionPolicy`, ranking with rejection reasons,
+  README check, Zod env parsing).
 - `src/services/agents/`
-  - `index.ts`: the admin-only public API (`createRuntimeDeps`, `chat`, `compactMemories`, `getOverview`, `getAgentMemories`).
+  - `index.ts`: the admin-only public API (`createRuntimeDeps`, `chat`, `compactMemories`, `runManualAdoption`, `getOverview`, `getAgentMemories`).
   - `runtime.ts`: one turn (recall, call model, spawn and delegate in parallel, synthesize, award XP, optional `onEvent` callback).
   - `compaction.ts`: atomic per-agent memory compaction through the failover router (`compacted_from` + `audit_log` trail).
   - `router.ts`: provider choice and failover. `store.ts` / `store-types.ts`: database access behind the `AgentStore` interface.
-  - `adoption.ts`: the weekly adoption flow. `fake.ts`: deterministic fake provider (`AGENTS_FAKE_PROVIDER=1`).
+  - `adoption.ts`: the weekly adoption flow and `adoption_runs` recording. `fake.ts`: deterministic fake provider (`AGENTS_FAKE_PROVIDER=1`).
   - `providers/`: `claude-cli.ts`, `codex-cli.ts`, `cli-runner.ts` (safe process runner), `cli-common.ts` (error mapping,
     login state), `anthropic.ts` and `openai.ts` (API-key adapters), `index.ts` (`createProviders` picks the transport).
 - `src/app/actions/agents.ts`, `src/app/api/admin/agents/chat/route.ts` (SSE route using `adminRouteContext`),
-  `src/app/admin/agents/*`, `src/components/agents/*`: the page and streaming chat.
+  `src/app/admin/agents/*`, `src/components/agents/*` (including `adoption-runs.tsx`): the page and streaming chat.
 - `scripts/weekly-trending.ts`, `scripts/agents-compact.ts`, `scripts/agents-doctor.ts`: weekly job, memory compaction job, and setup check.
-- Database: `src/db/schema.ts`; migrations `drizzle/0003_agents.sql` (tables), `drizzle/0004_remove_deepseek.sql`, and
-  `drizzle/0005_memory_compaction.sql` (`agent_memories.compacted_from`).
+- Database: `src/db/schema.ts`; migrations `drizzle/0003_agents.sql` (tables), `drizzle/0004_remove_deepseek.sql`,
+  `drizzle/0005_memory_compaction.sql` (`agent_memories.compacted_from`), and `drizzle/0006_adoption_runs.sql` (`adoption_runs`).
 - Tests: `src/domain/agents/__tests__/`, `src/services/agents/__tests__/` (`memory-store.ts` is an in-memory `AgentStore`),
-  `e2e/agents.spec.ts`.
+  `e2e/agents.spec.ts` (plus `e2e/fake-github-preload.mjs` for E2E-only GitHub mocking).
 
 ## Run and verify
 

@@ -129,7 +129,7 @@ Optional: API keys still work. If `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set
 
 ### Weekly job
 
-`npm run agents:weekly` finds the most-starred new GitHub repository (created in the last 7 days) that is not adopted yet. The Research Scout agent reads its README, writes a summary and ideas for this project, and stores them as lessons in its memory. Add `-- --dry-run` to only see which repo would be picked (no AI calls, no writes). Set `GITHUB_TOKEN` (optional, public data only) to avoid GitHub API rate limits.
+`npm run agents:weekly` finds the most-starred new GitHub repository (created in the last 7 days) that matches the selection policy and has not been adopted yet. The Research Scout agent reads its README, writes a summary and ideas for this project, and stores them as lessons in its memory. Every run (manual, cron, dry-run, or failed) is recorded in `adoption_runs`; the last 10 runs and a **Run adoption now** button (admin only, concurrency-locked with a 10-minute cooldown) appear on `/admin/agents`. Add `-- --dry-run` to print every candidate with its rejection reason and the chosen repo (no README fetch, no AI calls, no writes to `adopted_repos`). Set `GITHUB_TOKEN` (optional, public data only) to avoid GitHub API rate limits.
 
 Schedule it on the same machine **and as the same OS user** that ran `claude login` / `codex login`, otherwise the CLIs are not logged in for the job. GitHub Actions cannot be used for this: a hosted runner has no CLI login. Run it from the project folder (it loads `.env.local`). Examples for Sundays at 09:00:
 
@@ -172,6 +172,15 @@ All optional, see `.env.example`.
 | `AGENTS_DEADLINE_MS` | 50000 (180000 with a CLI) | Wall-clock budget of one chat turn. CLI calls are slower, so the default is longer when a CLI is in use. |
 | `AGENTS_FAKE_PROVIDER` | off | `1` replaces all real calls with deterministic fakes (tests, demos). |
 | `GITHUB_TOKEN` | none | Weekly job only: raises the GitHub rate limit. |
+| `AGENTS_ADOPT_MIN_STARS` | 25 | Minimum star count for adopting a trending repo. |
+| `AGENTS_ADOPT_EXCLUDE_FORKS` | `true` | Exclude forks (also adds `fork:false` to the search query). |
+| `AGENTS_ADOPT_EXCLUDE_ARCHIVED` | `true` | Exclude archived repos (also adds `archived:false` to the search query). |
+| `AGENTS_ADOPT_REQUIRE_DESCRIPTION` | `true` | Skip repos without a non-empty description. |
+| `AGENTS_ADOPT_EXCLUDE_LISTS` | `true` | Skip `awesome-*` and list/collection repositories. |
+| `AGENTS_ADOPT_LANGUAGES` | unset (any) | Comma-separated allow-list of repository languages. |
+| `AGENTS_ADOPT_DENY_TOPICS` | unset (none) | Comma-separated deny-list of repository topics. |
+| `AGENTS_ADOPT_MIN_README_CHARS` | 0 | Optional minimum trimmed README length (checked after fetch). |
+| `AGENTS_ADOPT_COOLDOWN_MS` / `_MINUTES` | 600000 (10 min) | Cooldown between manual/real adoption runs. |
 
 ### Limits and policy (read this)
 

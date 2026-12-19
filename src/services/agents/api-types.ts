@@ -45,11 +45,24 @@ export type AdoptedRepoView = {
   adoptedAt: string;
 };
 
+export type AdoptionRunView = {
+  id: string;
+  startedAt: string;
+  finishedAt: string | null;
+  trigger: "cron" | "manual";
+  status: "running" | "adopted" | "none-found" | "already-adopted" | "failed" | "dry-run";
+  repoFullName: string | null;
+  errorMessage: string | null;
+  durationMs: number;
+  provider: ProviderId | null;
+};
+
 export type AgentsOverview = {
   agents: AgentView[];
   providers: ProviderView[];
   recentMessages: MessageView[];
   adopted: AdoptedRepoView[];
+  adoptionRuns: AdoptionRunView[];
 };
 
 export type TraceStep = {

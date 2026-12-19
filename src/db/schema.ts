@@ -467,3 +467,30 @@ export const adoptedRepos = pgTable(
   },
   (t) => [uniqueIndex("adopted_repos_full_name_uq").on(t.fullName)],
 );
+
+export const adoptionRunTriggerEnum = pgEnum("adoption_run_trigger", ["cron", "manual"]);
+export const adoptionRunStatusEnum = pgEnum("adoption_run_status", [
+  "running",
+  "adopted",
+  "none-found",
+  "already-adopted",
+  "failed",
+  "dry-run",
+]);
+
+export const adoptionRuns = pgTable(
+  "adoption_runs",
+  {
+    id: id(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    trigger: adoptionRunTriggerEnum("trigger").notNull(),
+    status: adoptionRunStatusEnum("status").notNull(),
+    repoFullName: text("repo_full_name"),
+    errorMessage: text("error_message"),
+    durationMs: integer("duration_ms").notNull().default(0),
+    provider: agentProviderEnum("provider"),
+    triggeredBy: uuid("triggered_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("adoption_runs_started_idx").on(t.startedAt)],
+);

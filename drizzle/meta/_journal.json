@@ -43,6 +43,13 @@
       "when": 1797683755943,
       "tag": "0005_memory_compaction",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797685149828,
+      "tag": "0006_adoption_runs",
+      "breakpoints": true
     }
   ]
 }

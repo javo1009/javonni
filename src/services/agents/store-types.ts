@@ -61,7 +61,32 @@ export interface AgentStore {
     summary: string;
     adoptedByAgentId: string;
   }): Promise<void>;
+
+  recordAdoptionRun(input: Omit<AdoptionRunRecord, "id"> & { id?: string }): Promise<AdoptionRunRecord>;
+  listAdoptionRuns(limit?: number): Promise<AdoptionRunRecord[]>;
 }
+
+export type AdoptionTrigger = "cron" | "manual";
+export type AdoptionRunStatus =
+  | "running"
+  | "adopted"
+  | "none-found"
+  | "already-adopted"
+  | "failed"
+  | "dry-run";
+
+export type AdoptionRunRecord = {
+  id: string;
+  startedAt: Date;
+  finishedAt: Date | null;
+  trigger: AdoptionTrigger;
+  status: AdoptionRunStatus;
+  repoFullName: string | null;
+  errorMessage: string | null;
+  durationMs: number;
+  provider: ProviderId | null;
+  triggeredBy: string | null;
+};
 
 export type RoutedResponse = LlmResponse & {
   /** Providers that were tried and skipped/failed before this one answered, in order. */

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AdoptedRepos } from "@/components/agents/adopted-repos";
+import { AdoptionRuns } from "@/components/agents/adoption-runs";
 import { AgentTree } from "@/components/agents/agent-tree";
 import { ChatPanel, type ChatLine } from "@/components/agents/chat-panel";
 import { MemoryList } from "@/components/agents/memory-list";
@@ -67,6 +68,7 @@ export default async function AgentsPage({
             providers={overview.providers}
             timeZone={user.timezone}
           />
+          <AdoptionRuns runs={overview.adoptionRuns} timeZone={user.timezone} />
           <AdoptedRepos repos={overview.adopted} timeZone={user.timezone} />
         </div>
       </div>

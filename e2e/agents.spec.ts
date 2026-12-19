@@ -91,3 +91,26 @@ test("non-admins are turned away from /admin/agents", async ({ page }) => {
   await page.goto("/admin/agents");
   await expect(page).toHaveURL(/\/teacher$/);
 });
+
+test("admin runs manual adoption and cooldown blocks a second immediate click", async ({ page }) => {
+  test.skip(
+    process.env.E2E_FAKE_GITHUB !== "1",
+    "Run the E2E server with NODE_OPTIONS='--import ./e2e/fake-github-preload.mjs' and set E2E_FAKE_GITHUB=1.",
+  );
+  await login(page, "admin@ascent.demo");
+  await page.goto("/admin/agents");
+
+  const runsCard = page.getByRole("region", { name: "Adoption runs" });
+  const adoptedCard = page.getByRole("region", { name: "Adopted repositories" });
+  await expect(runsCard.getByRole("button", { name: "Run adoption now" })).toBeVisible();
+
+  await runsCard.getByRole("button", { name: "Run adoption now" }).click();
+  await expect(adoptedCard).toContainText("e2e-org/study-kit");
+  await expect(adoptedCard).not.toContainText("e2e-org/awesome-notes");
+  await expect(runsCard).toContainText("Adopted");
+  await expect(runsCard).toContainText("manual");
+
+  // Second immediate click hits the cooldown enforced in Postgres via adoption_runs.
+  await runsCard.getByRole("button", { name: "Run adoption now" }).click();
+  await expect(runsCard.getByRole("alert")).toContainText(/wait/i);
+});

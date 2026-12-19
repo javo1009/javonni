@@ -1,8 +1,18 @@
 import { alias } from "drizzle-orm/pg-core";
 import { count, desc, eq, ne, sql } from "drizzle-orm";
-import { adoptedRepos, agentMemories, agentMessages, agentProviderState, agents, auditLog } from "@/db/schema";
+import {
+  adoptedRepos,
+  adoptionRuns,
+  agentMemories,
+  agentMessages,
+  agentProviderState,
+  agents,
+  auditLog,
+  users,
+} from "@/db/schema";
 import * as failover from "@/domain/agents/failover";
 import * as gamification from "@/domain/agents/gamification";
+import { parseCooldownMsFromEnv } from "@/domain/agents/trending";
 import {
   DEFAULT_LIMITS,
   PROVIDERS,
@@ -12,8 +22,14 @@ import {
 } from "@/domain/agents/types";
 import { assertAdmin } from "@/services/admin";
 import { NotFoundError, ValidationError, type Actor, type Db } from "@/services/types";
+import {
+  adoptTrendingRepo,
+  type AdoptionOptions,
+  type AdoptionResult,
+} from "./adoption";
 import type {
   AdoptedRepoView,
+  AdoptionRunView,
   AgentMemoryView,
   AgentsOverview,
   AgentView,
@@ -27,7 +43,7 @@ import { runTurn, type RuntimeDeps, type RunTurnOptions } from "./runtime";
 import { createDbStore } from "./store";
 
 export { compactMemories, type CompactMemoriesOptions } from "./compaction";
-export type { AgentCompactionOutcome, CompactionReport } from "./api-types";
+export type { AgentCompactionOutcome, AdoptionRunView, CompactionReport } from "./api-types";
 
 // Public, admin-only service API for the agent ecosystem. Every function authorizes
 // the actor itself; nothing here is reachable by teachers or students.
@@ -37,6 +53,9 @@ type Env = Record<string, string | undefined>;
 export const MAX_MESSAGE_CHARS = 4000;
 const OVERVIEW_MESSAGES = 30;
 const OVERVIEW_REPOS = 20;
+const OVERVIEW_RUNS = 10;
+const STALE_RUNNING_MS = 10 * 60 * 1000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Remembers which provider objects a RuntimeDeps was built from, so getOverview can show
 // their live state (e.g. "needs login") instead of probing fresh, stateless instances.
@@ -217,7 +236,117 @@ export async function getOverview(
     adoptedAt: r.adoptedAt.toISOString(),
   }));
 
-  return { agents: agentViews, providers, recentMessages, adopted };
+  const runRows = await db
+    .select()
+    .from(adoptionRuns)
+    .orderBy(desc(adoptionRuns.startedAt), desc(adoptionRuns.id))
+    .limit(OVERVIEW_RUNS);
+  const adoptionRunViews: AdoptionRunView[] = runRows.map((r) => ({
+    id: r.id,
+    startedAt: r.startedAt.toISOString(),
+    finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
+    trigger: r.trigger,
+    status: r.status,
+    repoFullName: r.repoFullName,
+    errorMessage: r.errorMessage,
+    durationMs: r.durationMs,
+    provider: r.provider,
+  }));
+
+  return {
+    agents: agentViews,
+    providers,
+    recentMessages,
+    adopted,
+    adoptionRuns: adoptionRunViews,
+  };
+}
+
+export type ManualAdoptionOptions = Omit<
+  AdoptionOptions,
+  "trigger" | "triggeredBy" | "runId" | "dryRun"
+> & {
+  deps?: RuntimeDeps;
+  /** Override cooldown window in ms (defaults to env or 10 minutes). */
+  cooldownMs?: number;
+};
+
+/**
+ * Admin-only manual trending repo adoption with concurrency lock and cooldown enforced
+ * in Postgres via the adoption_runs table.
+ */
+export async function runManualAdoption(
+  db: Db,
+  actor: Actor,
+  opts: ManualAdoptionOptions = {},
+): Promise<AdoptionResult> {
+  assertAdmin(actor);
+  const env = opts.env ?? process.env;
+  const deps = opts.deps ?? createRuntimeDeps(db, env);
+  const now = opts.now ?? deps.now?.() ?? new Date();
+  const cooldownMs = opts.cooldownMs ?? parseCooldownMsFromEnv(env, opts.warn);
+
+  const claimed = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('ascent.agents.adoption'))`);
+    const recent = await tx
+      .select()
+      .from(adoptionRuns)
+      .orderBy(desc(adoptionRuns.startedAt), desc(adoptionRuns.id))
+      .limit(20);
+
+    const active = recent.find(
+      (r) =>
+        r.status === "running" && now.getTime() - r.startedAt.getTime() < STALE_RUNNING_MS,
+    );
+    if (active) {
+      throw new ValidationError("An adoption run is already in progress. Wait for it to finish.");
+    }
+
+    if (cooldownMs > 0) {
+      const lastReal = recent.find((r) => r.status !== "dry-run" && r.status !== "running");
+      if (lastReal) {
+        const refMs = (lastReal.finishedAt ?? lastReal.startedAt).getTime();
+        const elapsed = now.getTime() - refMs;
+        if (elapsed < cooldownMs) {
+          const waitSec = Math.max(1, Math.ceil((cooldownMs - elapsed) / 1000));
+          const waitLabel =
+            waitSec >= 60 ? `${Math.ceil(waitSec / 60)} minute(s)` : `${waitSec} second(s)`;
+          throw new ValidationError(
+            `Adoption ran recently. Please wait ${waitLabel} before running it again.`,
+          );
+        }
+      }
+    }
+
+    const [userRow] = UUID_RE.test(actor.id)
+      ? await tx.select({ id: users.id }).from(users).where(eq(users.id, actor.id))
+      : [];
+    const triggeredBy = userRow?.id ?? null;
+
+    const [row] = await tx
+      .insert(adoptionRuns)
+      .values({
+        startedAt: now,
+        finishedAt: null,
+        trigger: "manual",
+        status: "running",
+        durationMs: 0,
+        triggeredBy,
+      })
+      .returning({ id: adoptionRuns.id });
+
+    return { runId: row.id, triggeredBy };
+  });
+
+  return adoptTrendingRepo(deps, {
+    ...opts,
+    env,
+    now,
+    githubToken: opts.githubToken ?? env.GITHUB_TOKEN,
+    trigger: "manual",
+    triggeredBy: claimed.triggeredBy,
+    runId: claimed.runId,
+  });
 }
 
 export async function getAgentMemories(
@@ -229,9 +358,7 @@ export async function getAgentMemories(
   assertAdmin(actor);
   const store = createDbStore(db);
   // A malformed id would be a Postgres error, not "not found".
-  const agent = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(agentId)
-    ? await store.getAgent(agentId)
-    : null;
+  const agent = UUID_RE.test(agentId) ? await store.getAgent(agentId) : null;
   if (!agent) throw new NotFoundError("Agent not found.");
   const safeLimit = Math.min(Math.max(Math.floor(limit) || 50, 1), 200);
   const items = await store.listMemories(agentId, safeLimit);
