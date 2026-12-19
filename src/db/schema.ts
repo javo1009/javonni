@@ -1,3 +1,4 @@
+import type { AssignmentStatus, ResearchReport } from "@/domain/agents/research";
 import type { WorldKind } from "@/domain/agents/world";
 import { sql } from "drizzle-orm";
 import {
@@ -432,9 +433,95 @@ export const agentMemories = pgTable(
   (t) => [index("agent_memories_agent_idx").on(t.agentId, t.createdAt), uniqueIndex("agent_memories_lesson_uq").on(t.agentId, t.lessonId)],
 );
 
+// Research assignments have a lifecycle independent of coursework and agent invocations.
+export const researchAssignments = pgTable("research_assignments", {
+  id: id(),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  title: text("title").notNull(),
+  instructions: text("instructions").notNull(),
+  criteria: text("criteria").notNull().default(""),
+  priority: integer("priority").notNull().default(2),
+  status: text("status").$type<AssignmentStatus>().notNull().default("backlog"),
+  referenceText: text("reference_text").notNull().default(""),
+  repository: text("repository").notNull().default(""),
+  feedback: text("feedback").notNull().default(""),
+  error: text("error"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("research_queue_idx").on(t.status, t.priority.desc(), t.createdAt),
+]);
+
+const researchId = () => uuid("assignment_id").references(() => researchAssignments.id, { onDelete: "cascade" });
+export const assignmentAttempts = pgTable("assignment_attempts", {
+  id: id(),
+  assignmentId: researchId().notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  outcome: text("outcome").notNull().default("running"),
+  error: text("error"),
+}, (t) => [
+  uniqueIndex("one_running_research_attempt").on(t.outcome).where(sql`${t.outcome} = 'running'`),
+  index("research_attempt_idx").on(t.assignmentId, t.startedAt),
+]);
+
+export const researchSources = pgTable("research_sources", {
+  id: id(),
+  assignmentId: researchId().notNull(),
+  sourceId: text("source_id").notNull(),
+  title: text("title").notNull(),
+  url: text("url"),
+  content: text("content").notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("research_source_uq").on(t.assignmentId, t.sourceId)]);
+
+export const researchReports = pgTable("research_reports", {
+  id: id(),
+  assignmentId: researchId().notNull(),
+  attemptId: uuid("attempt_id").notNull().unique().references(() => assignmentAttempts.id),
+  body: jsonb("body").$type<ResearchReport>().notNull(),
+  createdAt: createdAt(),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewedBy: uuid("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+  decision: text("decision").$type<"approved" | "revision">(),
+  feedback: text("feedback").notNull().default(""),
+}, (t) => [
+  index("research_report_idx").on(t.assignmentId, t.createdAt),
+  uniqueIndex("one_pending_report").on(t.assignmentId).where(sql`${t.decision} is null`),
+]);
+
+// A reservation counts even if the process crashes before it receives the reply.
+export const researchUsage = pgTable("research_usage", {
+  id: id(),
+  assignmentId: researchId().notNull(),
+  attemptId: uuid("attempt_id").notNull().references(() => assignmentAttempts.id),
+  stage: text("stage").notNull(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull().default(""),
+  inputTokens: integer("input_tokens").notNull().default(0),
+  outputTokens: integer("output_tokens").notNull().default(0),
+  estimated: boolean("estimated").notNull().default(false),
+  status: text("status").notNull().default("reserved"),
+  response: text("response"),
+  createdAt: createdAt(),
+}, (t) => [
+  index("research_usage_time_idx").on(t.createdAt),
+  index("research_usage_assignment_idx").on(t.assignmentId),
+]);
+
+export const researchWorker = pgTable("research_worker", {
+  id: text("id").primaryKey(),
+  status: text("status").notNull(),
+  mode: text("mode").notNull(),
+  detail: text("detail").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const agentMessages = pgTable(
   "agent_messages",
   {
+    assignmentId: researchId(),
     taskId: uuid("task_id").unique(),
     id: id(),
     /** Null = the human user. */
@@ -478,6 +565,7 @@ export const agentTurns = pgTable("agent_turns", {
 
 export const agentEvents = pgTable("agent_events", {
   id: serial("id").primaryKey(),
+  assignmentId: researchId(),
   // Leases expire independently of the activity history.
   turnId: uuid("turn_id"),
   taskId: uuid("task_id"),
@@ -486,6 +574,7 @@ export const agentEvents = pgTable("agent_events", {
   kind: text("kind").$type<WorldKind>().notNull(),
   createdAt: createdAt(),
 }, (t) => [
+  index("agent_events_assignment_idx").on(t.assignmentId),
   index("agent_events_kind_time_idx").on(t.kind, t.createdAt),
   index("agent_events_agent_idx").on(t.agentId, t.id),
   index("agent_events_turn_idx").on(t.turnId),

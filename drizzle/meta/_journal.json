@@ -57,6 +57,13 @@
       "when": 1797696759705,
       "tag": "0007_agent_history_references",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797700789345,
+      "tag": "0008_research",
+      "breakpoints": true
     }
   ]
 }
