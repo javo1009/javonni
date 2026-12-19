@@ -13,7 +13,7 @@ import { TEST_TEMPLATE_URL, withDatabase } from "@/test/urls";
  *  1. a brand-new empty database is migrated with a copy of ./drizzle that stops at 0003
  *     (journal truncated), exactly the state of an install that already ran the agents migration;
  *  2. rows that use 'deepseek' are inserted;
- *  3. the real ./drizzle folder is applied, so drizzle runs only the pending 0004 (same code path as db:migrate).
+ *  3. the real ./drizzle folder is applied, so drizzle runs 0004 and subsequent migrations (same code path as db:migrate).
  */
 
 const REAL_FOLDER = path.resolve(process.cwd(), "drizzle");
@@ -77,7 +77,7 @@ beforeAll(async () => {
     ('deepseek', now() + interval '1 hour', 'Insufficient Balance'),
     ('anthropic', now() + interval '2 hours', 'spend cap')`;
 
-  // 3. Apply the real folder: only 0004 is pending.
+  // 3. Apply the real folder: 0004 and later migrations are pending.
   await migrate(drizzle(sql), { migrationsFolder: REAL_FOLDER });
 });
 
@@ -93,13 +93,13 @@ afterAll(async () => {
 });
 
 describe("migration 0004_remove_deepseek", () => {
-  it("is recorded as the latest applied migration", async () => {
+  it("is applied immediately after 0003 and all later migrations are recorded", async () => {
     const journal = JSON.parse(fs.readFileSync(path.join(REAL_FOLDER, "meta", "_journal.json"), "utf8")) as {
-      entries: { tag: string }[];
+      entries: { tag: string; when: number }[];
     };
-    expect(journal.entries.at(-1)?.tag).toBe("0004_remove_deepseek");
-    const applied = await sql`select count(*)::int as n from drizzle.__drizzle_migrations`;
-    expect(applied[0].n).toBe(journal.entries.length);
+    expect(journal.entries[4]?.tag).toBe("0004_remove_deepseek");
+    const applied = await sql`select created_at from drizzle.__drizzle_migrations order by id`;
+    expect(applied.map((row) => Number(row.created_at))).toEqual(journal.entries.map((entry) => entry.when));
   });
 
   it("moves agents that preferred deepseek to openai and leaves the others alone", async () => {

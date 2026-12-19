@@ -481,8 +481,8 @@ export const agentEvents = pgTable("agent_events", {
   // Leases expire independently of the activity history.
   turnId: uuid("turn_id"),
   taskId: uuid("task_id"),
-  agentId: uuid("agent_id").notNull().references(() => agents.id),
-  targetId: uuid("target_id").references(() => agents.id),
+  agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
+  targetId: uuid("target_id").references(() => agents.id, { onDelete: "set null" }),
   kind: text("kind").$type<WorldKind>().notNull(),
   createdAt: createdAt(),
 }, (t) => [
@@ -504,17 +504,17 @@ export const sharedLessons = pgTable("shared_lessons", {
 export const agentErrors = pgTable("agent_errors", {
   id: id(),
   taskId: uuid("task_id").notNull().unique(),
-  agentId: uuid("agent_id").notNull().references(() => agents.id),
+  agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
   kind: text("kind").notNull(),
   lessonId: uuid("lesson_id").notNull().references(() => sharedLessons.id),
-  confirmedBy: uuid("confirmed_by").references(() => users.id),
+  confirmedBy: uuid("confirmed_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 });
 
 export const academyAttempts = pgTable("academy_attempts", {
   id: id(),
   taskId: uuid("task_id").notNull().unique(),
-  agentId: uuid("agent_id").notNull().references(() => agents.id),
+  agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
   lessonId: uuid("lesson_id").notNull().references(() => sharedLessons.id),
   passed: boolean("passed").notNull(),
   createdAt: createdAt(),
@@ -525,8 +525,8 @@ export const academyAttempts = pgTable("academy_attempts", {
 
 export const dailyReviews = pgTable("daily_reviews", {
   day: date("day").primaryKey(),
-  retiredId: uuid("retired_id").references(() => agents.id),
-  successorId: uuid("successor_id").references(() => agents.id),
+  retiredId: uuid("retired_id").references(() => agents.id, { onDelete: "set null" }),
+  successorId: uuid("successor_id").references(() => agents.id, { onDelete: "set null" }),
   errors: integer("errors").notNull().default(0),
   tasks: integer("tasks").notNull().default(0),
   createdAt: createdAt(),
