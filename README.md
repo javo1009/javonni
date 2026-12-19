@@ -1,5 +1,7 @@
 # Ascent
 
+**Agent World** is the administrator workspace. Open `/admin` to see the live office and coordinate specialist agents. The original study administration panel is preserved on the [archive/cfa-admin branch](https://github.com/javo1009/javonni/tree/archive/cfa-admin). Student and teacher areas remain available with their own logins.
+
 Ascent is a study tracker for CFA® Level I candidates and the teachers who prepare them. Students track all 102 modules of the 2027 curriculum, their study hours and mock exams against a plan, and see at a glance whether they are ahead or behind. Teachers see how every student is pacing and send **homework as files**: upload a worksheet, students download it, complete it and upload their work, and the teacher marks it and sends feedback back.
 
 CFA® and Chartered Financial Analyst® are trademarks of CFA Institute. Ascent is not affiliated with or endorsed by CFA Institute. The curriculum data is the public module list (topic and module titles, exam-weight ranges). The bundled practice questions are original. See [`docs/cfa-platform/TRACKER-CONCEPT.md`](docs/cfa-platform/TRACKER-CONCEPT.md) for the design and the study features.
@@ -21,7 +23,7 @@ CFA® and Chartered Financial Analyst® are trademarks of CFA Institute. Ascent 
 - Question bank browser.
 
 **Admins**
-- Overview and storage use, user management (create, disable, reset password), curriculum view, question coverage and CSV import/export.
+- Live office, Super Agent chat, specialist hierarchy, task review, shared lessons, academy and daily succession. Administrator accounts are managed separately at `/admin/users`.
 
 ## Quick start (local)
 
@@ -83,7 +85,7 @@ All scripts load `.env.local` when it exists.
 
 ## Curriculum and questions
 
-The 2027 Level I curriculum (10 topics, 102 modules, exam-weight ranges, study-week allocation) ships in `src/db/seed/official-2027.json` and is loaded by the seed and by deploy setup. A database that still holds the v1 sample curriculum has it replaced. More practice questions are added by CSV in Admin → Question coverage (template and export included).
+The 2027 Level I curriculum (10 topics, 102 modules, exam-weight ranges, study-week allocation) ships in `src/db/seed/official-2027.json` and is loaded by the seed and by deploy setup. A database that still holds the v1 sample curriculum has it replaced.
 
 ## Homework files
 
@@ -109,6 +111,18 @@ Admins can chat with a **Super Agent** at `/admin/agents`. It plans the work and
 - **Providers and failover.** Two providers, **Anthropic (Claude)** and **OpenAI (Codex)**. Each agent prefers one. If it hits a usage limit, is over a spend cap, is not logged in, overloaded or down, the router tries the next provider (order: `AGENTS_PROVIDER_ORDER`, default Claude then OpenAI). A provider that reports a usage limit is skipped for at least an hour and shown on the page as "Limit reached until ...".
 - **XP, levels and slots.** Agents earn XP for finished tasks, successful delegations, surviving a failover, lessons and adopted repos. Levels (max 20) unlock more child slots, so a busy, useful agent can grow a bigger team, up to `AGENTS_MAX_TOTAL` agents overall.
 - **Memory.** Agents store facts, episodes and lessons, and recall the most relevant ones (by importance, recency and keyword overlap) on each turn. Do not paste personal data about students or teachers into the chat; it is kept as memory.
+
+### Agent World
+
+Run `npm run db:migrate` before starting the upgraded app. Open `/admin` or `/admin/agents/world`. For a local demo, start with `AGENTS_FAKE_PROVIDER=1 npm run dev` and send `/spawn Analyst` in chat. The offline provider creates a specialist or reuses the existing one. It still obeys the usual team and turn limits.
+
+- Select a desk or use **Inspect agent**. The office polls the authenticated activity feed every two seconds while visible. Live states come from running tasks. Short animations can finish after a task returns.
+- Under **Tasks**, review an incorrect answer. Describe a general situation and the correct practice. Read the lesson and test preview before confirming. Never paste private data, secrets or raw conversations. The system shares only the approved lesson with each active agent and future hires. Invalid structured replies and attempts to delegate to an unknown child use built-in lessons.
+- **Academy** asks one pending question during the next ordinary model request. A first pass is worth 5 XP. Missed questions return to the queue. Quiz misses, provider failures and exhausted call budgets do not count as confirmed task errors.
+- At midnight in Asia/Tashkent the self-hosted Node server reviews the previous day. It catches up on startup and defers while turns are running. One active specialist with the most confirmed task errors retires. Ties use the highest error rate, then agent ID. The Super Agent stays. No eligible errors means no retirement. Corrections after a day closes still teach the team and leave the recorded decision intact.
+- The successor starts with a new ID at level 1 and keeps the role, name, provider, reporting line, active team and shared lessons. Prior messages and private memories remain with the archived agent. Daily reviews link to the archive and successor.
+
+To preview overdue days run `npm run agents:daily -- --dry-run`. To process them immediately run `npm run agents:daily`. Both commands use the project database. A persistent self-hosted server runs this automatically. To use an external scheduler instead, set `AGENTS_DAILY_ENABLED=0` and schedule the CLI at 19:00 UTC each day. Vercel skips the in-process timer and requires an external scheduler. Repeated execution is safe.
 
 ### Setup: log in, no API keys
 
@@ -169,6 +183,7 @@ All optional, see `.env.example`.
 | `AGENTS_PROVIDER_ORDER` | `anthropic,openai` | Failover order. |
 | `AGENTS_MAX_TOTAL` | 25 | Max active agents. |
 | `AGENTS_DEADLINE_MS` | 50000 (180000 with a CLI) | Wall-clock budget of one chat turn. CLI calls are slower, so the default is longer when a CLI is in use. |
+| `AGENTS_DAILY_ENABLED` | on for self-hosted Node | Set to `0` to disable automatic startup and midnight review. The CLI remains available. |
 | `AGENTS_FAKE_PROVIDER` | off | `1` replaces all real calls with deterministic fakes (tests, demos). |
 | `GITHUB_TOKEN` | none | Weekly job only: raises the GitHub rate limit. |
 
@@ -202,7 +217,7 @@ CI (`.github/workflows/ci.yml`) runs lint, typecheck, tests against a Postgres 1
 - Every Server Action and service re-checks authorization; ids from forms are never trusted alone.
 - **No rate limiting yet.** Before going public, protect the login and registration actions, e.g. with a [Vercel Firewall](https://vercel.com/docs/vercel-firewall) rate-limit rule on `/login` and `/register`, or an Upstash Redis limiter inside the login action.
 - **Demo accounts must never exist in production.** They share a published password. Run `db:seed -- --demo` only against a throwaway database, and leave `NEXT_PUBLIC_DEMO_MODE` unset in production.
-- Admin actions (imports, activations, account changes) are recorded in `audit_log`.
+- Administrator account changes are recorded in `audit_log`. Approved corrections record the reviewing administrator in `agent_errors`.
 
 ## Deploying
 
@@ -210,7 +225,7 @@ Import the repository in Vercel, connect a Neon Postgres database (Storage), set
 
 ## Known limitations
 
-- Practice questions are a small original set; add more in Admin → Question coverage.
+- Practice questions are a small original set. The legacy CSV import interface lives on the archive branch.
 - Resetting a password does not sign out existing sessions (sessions are stateless 7-day tokens), and there is no self-service password change, password reset email or email verification.
 - No rate limiting yet (see Security notes).
 - Homework files live in the database; for larger files move storage to an object store (only `src/services/files.ts` touches the bytes).

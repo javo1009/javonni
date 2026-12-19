@@ -8,7 +8,9 @@ Branch: `claude/nifty-planck-5un9jk`. No pull request has been opened; do not op
 
 ## What was built
 
-A Super Agent ecosystem inside the Ascent app, for admins only, at `/admin/agents`.
+The administrator landing page at `/admin` is now Agent World. Its deep link is `/admin/agents/world`. The original tracker administration UI is preserved at `archive/cfa-admin` (4434b26). Administrator accounts, the live office and the agent hierarchy are separate tabs. Student and teacher areas use their existing logins.
+
+Apply migrations through 0007 before startup. See [Agent World in the README](../../README.md#agent-world) for the daily review schedule, shared lessons and offline delegation demo. The authenticated world endpoint uses per-turn leases and task events. A daily review archives an agent and transfers its active team in one transaction. Never hard-delete an agent to implement retirement.
 
 - **One Super Agent** is the only thing the admin talks to. It can spawn and delegate to sub-agents. Messages only travel
   parent to child and back; siblings never talk, and only the root talks to the user.
