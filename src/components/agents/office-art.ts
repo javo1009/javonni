@@ -1,404 +1,421 @@
-/** Pixel coordinates. The room is cached once at each size; only the sprites need a clock. */
+// Axonometric office. Furniture, people and partitions share floor coordinates.
+// Static architecture is cached offscreen, so animation only repaints the staff layer.
 export type Point = { x: number; y: number };
-type Brush = CanvasRenderingContext2D;
-const ink = "#16192e";
-const oak = "#bf775b";
-const light = "#ffc284";
-const mint = "#82f8d6";
-const round = Math.round;
+type Ctx = CanvasRenderingContext2D;
+type Paint = string | CanvasGradient;
+const W = 1000;
+const slope = 0.08;
+const skew = 0.42;
+const rise = 0.63;
 
-function box(c: Brush, x: number, y: number, w: number, h: number, color: string) {
-  c.fillStyle = color;
-  c.fillRect(round(x), round(y), w, h);
+export function floorPlan(count: number) {
+  const extra = Math.max(0, Math.ceil((count - 4) / 3));
+  const depth = 508 + extra * 246;
+  const width = 1240;
+  const height = Math.round(265 + depth * rise);
+  // Additional floors extend downward while retaining the same navigation aisles.
+  const project = ({ x, y }: Point, z = 0) => ({
+    x: 224 + x - skew * Math.min(y, 508),
+    y: 153 + slope * x + y * rise - z,
+  });
+  const seats = Array.from({ length: 4 + extra * 3 }, (_, i) => {
+    if (i === 0) return { x: 500, y: 114 };
+    const row = Math.floor((i - 1) / 3);
+    const col = (i - 1) % 3;
+    return { x: 330 + col * 170, y: 345 + row * 246 };
+  });
+  return { width, height, depth, project, seats };
 }
+type Plan = ReturnType<typeof floorPlan>;
 
-function halo(c: Brush, x: number, y: number, r: number, color: string) {
-  const g = c.createRadialGradient(x, y, 0, x, y, r);
-  g.addColorStop(0, color);
-  g.addColorStop(1, color.slice(0, 7) + "00");
-  c.fillStyle = g;
-  c.fillRect(x - r, y - r, 2 * r, 2 * r);
-}
-
-function shadow(c: Brush, x: number, y: number, width: number) {
-  box(c, x - width, y, width * 2, 5, "#231c3b80");
-  box(c, x - width + 3, y - 1, width * 2 - 6, 7, "#231c3b66");
-}
-
-function sky(c: Brush, w: number) {
-  const left = 65;
-  const right = w - left;
-  const colors = ["#302a60", "#3d387e", "#574291", "#7557aa", "#9662ae", "#d17ca9", "#ffaba2", "#ffcd97"];
-  colors.forEach((color, i) => box(c, left, 8 + 8 * i, right - left, 8, color));
-  for (let x = left; x < right; x += 7) {
-    const y = 11 + (x * 17) % 24;
-    box(c, x, y, 1, 1, "#fff2d5");
-    if (x % 5 === 0) {
-      box(c, x - 1, y, 3, 1, "#ffebd18c");
-      box(c, x, y - 1, 1, 3, "#ffebd18c");
+function draw(c: Ctx, plan: Plan) {
+  const pt = (x: number, y: number, z = 0) => plan.project({ x, y }, z);
+  function poly(points: Point[], paint: Paint, stroke?: string) {
+    c.beginPath();
+    for (const p of points) c.lineTo(p.x, p.y);
+    c.closePath();
+    c.fillStyle = paint;
+    c.fill();
+    if (stroke) {
+      c.lineWidth = 0.7;
+      c.strokeStyle = stroke;
+      c.stroke();
     }
   }
-  const panes = Math.max(3, Math.floor((right - left) / 48));
-  const moon = round(left + (right - left) * (Math.floor(panes / 4) + 0.5) / panes);
-  halo(c, moon, 27, 28, "#ffbc9890");
-  for (let i = -9; i <= 9; i++) {
-    const dx = round(Math.sqrt(89 - i * i));
-    box(c, moon - dx, 27 + i, 2 * dx, 1, i > 4 ? "#ffd391" : "#fff1bd");
+  function gradient(p: Point, q: Point, a: string, b: string) {
+    const g = c.createLinearGradient(p.x, p.y, q.x, q.y);
+    g.addColorStop(0, a);
+    g.addColorStop(1, b);
+    return g;
   }
-  for (let x = left; x < right; x += 43) {
-    const y = 32 + (x * 7) % 13;
-    box(c, x, y, 27, 2, "#feb4be88");
-    box(c, x + 6, y - 2, 12, 2, "#ffc4b678");
-    box(c, x + 16, y + 4, 17, 1, "#fedebe77");
+  function plane(x: number, y: number, z: number, w: number, d: number, fill: Paint, line?: string) {
+    poly([pt(x, y, z), pt(x + w, y, z), pt(x + w, y + d, z), pt(x, y + d, z)], fill, line);
   }
-  for (const layer of [0, 1]) {
-    for (let x = left; x < right; x += 7 + layer * 5) {
-      const y = (layer ? 47 : 37) + (x * 13) % 18;
-      const color = layer ? "#242b51" : "#554883";
-      box(c, x, y, layer ? 12 : 7, 72 - y, color);
-      box(c, x + 1, y - 2, 5, 2, color);
-      if (x % 3 === 0) {
-        box(c, x + 3, y - 9, 1, 8, color);
-        box(c, x + 3, y - 9, 1, 1, "#ff837f");
-      }
-      for (let j = y + 2; j < 70; j += 4) {
-        for (let i = x + 1; i < x + (layer ? 11 : 6); i += 4) {
-          if ((i + j) % 3) box(c, i, j, 2, 2, (i + j) % 5 ? "#ffce9299" : "#87d5f3b0");
+  function front(x: number, y: number, z: number, w: number, h: number, fill: Paint) {
+    poly([pt(x, y, z), pt(x + w, y, z), pt(x + w, y, z + h), pt(x, y, z + h)], fill);
+  }
+  function side(x: number, y: number, z: number, d: number, h: number, fill: Paint) {
+    poly([pt(x, y, z), pt(x, y + d, z), pt(x, y + d, z + h), pt(x, y, z + h)], fill);
+  }
+  function box(
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    d: number,
+    h: number,
+    cap: Paint,
+    face: Paint,
+    edge = "#28323c",
+  ) {
+    side(x + w, y, z, d, h, edge);
+    front(x, y + d, z, w, h, face);
+    plane(x, y, z + h, w, d, cap);
+  }
+  function oval(p: Point, w: number, h: number, fill: Paint, rotation = 0) {
+    c.beginPath();
+    c.ellipse(p.x, p.y, w, h, rotation, 0, Math.PI * 2);
+    c.fillStyle = fill;
+    c.fill();
+  }
+  function shadow(x: number, y: number, w: number, d: number) {
+    const p = pt(x, y);
+    c.save();
+    c.translate(p.x, p.y);
+    c.transform(1, slope, 0, 1, 0, 0);
+    c.scale(w, d);
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, "#111d29a8");
+    g.addColorStop(1, "#15212a00");
+    oval({ x: 0, y: 0 }, 1, 1, g);
+    c.restore();
+  }
+  function plant(x: number, y: number, size = 1) {
+    shadow(x, y, 32 * size, 15 * size);
+    const p = pt(x, y);
+    c.save();
+    c.translate(p.x, p.y);
+    c.scale(size, size);
+    const pot = c.createLinearGradient(-15, 0, 15, 0);
+    pot.addColorStop(0, "#aba69c");
+    pot.addColorStop(0.35, "#f4eee4");
+    pot.addColorStop(1, "#827e79");
+    oval({ x: 0, y: 0 }, 12, 5, pot);
+    poly(
+      [
+        { x: -15, y: -23 },
+        { x: 15, y: -23 },
+        { x: 12, y: 0 },
+        { x: -12, y: 0 },
+      ],
+      pot,
+    );
+    oval({ x: 0, y: -23 }, 15, 6, "#f3ead7");
+    oval({ x: 0, y: -23 }, 13, 5, "#453e37");
+    for (let i = 0; i < 24; i++) {
+      const a = i * 2.4;
+      const leaf = { x: Math.cos(a) * (7 + i * 0.66), y: -52 + Math.sin(a) * 14 + i * 0.28 };
+      const color = ["#1a5146", "#367962", "#649575", "#497f54", "#799d62"][i % 5];
+      c.beginPath();
+      c.moveTo(0, -22);
+      c.quadraticCurveTo(leaf.x * 0.4, leaf.y - 9, leaf.x, leaf.y);
+      c.strokeStyle = "#285c44";
+      c.lineWidth = 1.6;
+      c.stroke();
+      oval(leaf, 5, 12, color, -Math.cos(a) * 1.2);
+    }
+    c.restore();
+  }
+  function chair(x: number, y: number, z = 0) {
+    shadow(x, y, 28, 16);
+    box(x - 3, y - 3, z, 6, 6, 19, "#9badb1", "#596871");
+    box(x - 15, y - 13, z + 16, 30, 27, 6, "#435461", "#1c2d37");
+    box(x - 15, y + 10, z + 16, 30, 5, 29, "#607480", "#233440");
+    for (let i = 0; i < 6; i++) front(x - 12, y + 15, z + 22 + i * 3, 24, 1, "#405361");
+  }
+  return { pt, poly, gradient, plane, box, front, side, oval, shadow, plant, chair };
+}
+
+export function room(c: Ctx, plan: Plan) {
+  const { width, height, depth } = plan;
+  const { pt, plane, box, front, side, oval, gradient, shadow, plant, chair } = draw(c, plan);
+  const backdrop = gradient(pt(0, 0, 160), pt(0, depth), "#243645", "#0b151f");
+  c.fillStyle = backdrop;
+  c.fillRect(0, 0, width, height);
+  // Diagram grid outside the floor plate.
+  for (let i = 0; i < width; i += 20)
+    for (let j = 0; j < height; j += 20) {
+      c.fillStyle = "#a2cbe423";
+      c.fillRect(i, j, 1.3, 1.3);
+    }
+  c.save();
+  c.shadowBlur = 32;
+  c.shadowOffsetY = 12;
+  c.shadowColor = "#030a13aa";
+  box(0, 0, -16, W, depth, 16, "#abb3b2", "#3b525f", "#293e4b");
+  c.restore();
+  for (let y = 0; y < depth; y += 50)
+    for (let x = 0; x < W; x += 50) {
+      plane(
+        x,
+        y,
+        0,
+        50,
+        Math.min(50, depth - y),
+        ["#bcc1c0", "#b8bfbe", "#bfc3c1"][(x / 50 + y / 50) % 3],
+        "#9ca5a666",
+      );
+    }
+  plane(0, 0, 0, W, depth, gradient(pt(120, 0), pt(500, depth), "#eff6f43a", "#23374c49"));
+  // Full height glazing with a layered skyline behind the mullions.
+  front(0, 0, 0, W, 138, gradient(pt(0, 0, 138), pt(0, 0, -50), "#e1e9e6", "#92b0c1"));
+  for (let pass = 0; pass < 2; pass++) {
+    for (let x = 0; x < W - 20; x += 29 + pass * 13) {
+      const h = 33 + Math.abs(Math.sin(x * 0.39 + pass * 6.2)) * (65 - pass * 30);
+      const w = 25 + pass * 10;
+      front(x, 0, 0, w, h, pass ? "#718f9f" : "#96acb6");
+      for (let i = 4; i < w - 3; i += 6)
+        for (let j = 8; j < h - 4; j += 8) {
+          front(x + i, 0, j, 3, 4, (i + x + j) % 7 === 0 ? "#f4dfb5" : "#d5e4e859");
         }
-      }
     }
   }
-  // Window mullions and the lit edge of the sill.
-  for (let i = 0; i <= panes; i++) {
-    const x = left + round((right - left) * i / panes);
-    box(c, x - 2, 8, 4, 64, ink);
-    box(c, x + 1, 9, 1, 60, "#676080");
+  for (let x = 0; x < W; x += 50) {
+    front(x, 0, 0, 50, 138, gradient(pt(x, 0, 135), pt(x + 50, 0), "#f6fdff42", "#4f85a75c"));
+    box(x, 0, 0, 3, 4, 139, "#bdcfd6", "#3d5866");
+    plane(x, 0, 1, 3, 100, "#435c6d21");
   }
-  box(c, left, 68, right - left, 4, ink);
-  box(c, left - 4, 72, right - left + 8, 2, "#ecaa82");
-  box(c, left - 4, 74, right - left + 8, 4, "#774458");
+  box(0, 0, 137, W, 6, 4, "#96a4a8", "#3c515e");
+  box(0, 0, 0, W, 10, 8, "#ecede9", "#52606b");
+  // Reception wall in walnut, with a brushed-metal wordmark.
+  box(365, 0, 0, 270, 12, 136, "#c0a48a", "#77513c");
+  for (let x = 367; x < 634; x += 7) front(x, 12, 0, 4, 136, "#af8565");
+  box(390, 12, 48, 220, 4, 70, "#63707a", "#233441");
+  front(392, 16, 46, 217, 2, "#ffe7b8");
+  const logo = pt(500, 16, 77);
+  c.save();
+  c.translate(logo.x, logo.y);
+  c.transform(1, slope, 0, 1, 0, 0);
+  c.font = "600 19px Arial";
+  c.textAlign = "center";
+  c.fillStyle = "#f4efe4";
+  c.fillText("A S C E N T", 0, 0);
+  c.restore();
+  // Two flanking rooms. Glass partitions have a door at the central aisle.
+  box(0, 0, 0, 7, depth, 113, "#8298a1", "#364555", "#405660");
+  for (let y = 0; y < depth - 26; y += 27) side(7, y, 0, 2, 112, "#263c48");
+  function glass(x: number, y: number, length: number) {
+    side(x, y, 0, length, 100, gradient(pt(x, y, 100), pt(x, y + length), "#c1f6fd4a", "#417c912e"));
+    side(x, y, 48, length, 8, "#edffff70");
+    for (const d of [0, length / 2, length]) box(x, y + d, 0, 3, 3, 101, "#829ba7", "#425865");
+    box(x, y, 100, 3, length, 2, "#d0e3eb", "#71838d");
+  }
+  // Library and archives.
+  box(10, 10, 0, 192, 21, 114, "#c8a37e", "#382d29");
+  for (let i = 3; i >= 0; i--) {
+    for (let j = 0; j < 29; j++) {
+      const x = 16 + j * 6.2;
+      const h = 12 + ((i * 15 + j * 17) % 9);
+      front(x, 31, 6 + i * 27, 5, h, ["#7e9299", "#957453", "#c5b99d", "#46535e", "#b9c4c1"][(i * 9 + j * j) % 5]);
+      front(x, 31, 9 + i * 27, 5, 1, "#eee3cd70");
+    }
+    box(10, 30, 4 + i * 27, 192, 2, 3, "#bd966d", "#8a6346");
+  }
+  for (const x of [10, 74, 137, 199]) box(x, 10, 0, 4, 23, 114, "#ba9678", "#bd936e");
+  shadow(112, 138, 102, 54);
+  plane(27, 89, 1, 170, 112, "#6c7f80");
+  for (const y of [100, 177]) {
+    box(40, y, 3, 140, 26, 19, "#b9a084", "#816954");
+    box(40, y === 100 ? y : y + 22, 21, 140, 6, 19, "#c7ab8a", "#907457");
+    for (let j = 0; j < 3; j++) box(42 + j * 46, y + 5, 20, 44, 18, 4, "#d1b795", "#a88f71");
+  }
+  box(72, 135, 3, 74, 29, 17, "#f1ede3", "#a7a49b");
+  plane(87, 137, 21, 20, 15, "#495d6c");
+  plant(36, 64);
+  glass(219, 4, 158);
+  // Boardroom with a presentation screen and six chairs.
+  box(784, 7, 0, 210, 9, 122, "#697987", "#3e515b");
+  box(812, 16, 43, 148, 4, 70, "#121e27", "#102534");
+  for (let i = 0; i < 14; i++)
+    front(821 + i * 9, 20, 53, 6, 6 + ((i * 17) % 22) + i * 1.9, i > 9 ? "#8be6d2" : "#437a93");
+  front(822, 20, 100, 55, 3, "#d0e0e6");
+  front(822, 20, 94, 26, 2, "#6d95a2");
+  for (let j = 0; j < 3; j++) chair(820 + j * 61, 96);
+  shadow(882, 137, 139, 65);
+  for (const x of [828, 933]) box(x, 116, 0, 8, 43, 36, "#64747a", "#34434d");
+  box(793, 101, 36, 182, 67, 5, "#e3c6a0", "#98755a");
+  for (let j = 0; j < 3; j++) {
+    plane(817 + j * 60, 110, 42, 18, 12, "#52606b");
+    plane(817 + j * 60, 147, 42, 18, 12, "#f4f4ee");
+    chair(820 + j * 61, 181);
+  }
+  plant(975, 54, 0.85);
+  glass(775, 4, 155);
+  // Muted carpet and daylight falling across the operations floor.
+  plane(241, 35, 1, 518, depth - 57, "#596975", "#8e9fa5");
+  for (let y = 38; y < depth - 32; y += 8) plane(243, y, 1, 514, 1, "#1b28321e");
+  for (let x = 260; x < 760; x += 86) plane(x, 37, 1, 38, depth - 62, "#effbff08");
+  for (const x of [269, 731]) plant(x, 79, 1.12);
+  for (let y = 260; y < depth - 100; y += 296) {
+    box(16, y, 0, 178, 40, 43, "#c49e78", "#65503e");
+    for (let x = 17; x < 190; x += 30) front(x, y + 40, 0, 1, 43, "#332d2b");
+    box(36, y + 4, 43, 31, 26, 29, "#48545a", "#1c2d39");
+    front(40, y + 30, 62, 23, 3, "#89cbd2");
+    plant(170, y + 16, 0.54);
+    box(798, y, 0, 186, 32, 42, "#d9d9d2", "#637079");
+    for (let x = 801; x < 982; x += 36) {
+      front(x, y + 32, 2, 33, 38, "#455464");
+      front(x + 10, y + 32, 31, 12, 2, "#a7bac1");
+    }
+    plant(815, y + 15, 0.5);
+    box(924, y + 4, 42, 40, 24, 18, "#eeeae1", "#abb4b5");
+    front(929, y + 28, 47, 30, 5, "#283844");
+  }
+  // Lounge, planting and balustrade along the front edge.
+  for (const x of [36, 802]) {
+    const y = depth - 123;
+    plane(x - 8, y - 15, 1, 177, 117, "#7b8587");
+    shadow(x + 75, y + 26, 102, 45);
+    box(x, y, 2, 158, 42, 20, "#537880", "#27444e");
+    box(x, y, 21, 158, 9, 25, "#688b90", "#426670");
+    for (let j = 0; j < 3; j++) box(x + 8 + j * 48, y + 10, 20, 46, 30, 5, "#658a90", "#3d666e");
+    for (const a of [0, 151]) box(x + a, y + 3, 20, 7, 39, 16, "#577b81", "#355562");
+    shadow(x + 80, y + 73, 48, 18);
+    oval(pt(x + 80, y + 73, 15), 41, 15, "#72604d");
+    oval(pt(x + 80, y + 73, 19), 41, 15, "#d5b390");
+    plane(x + 70, y + 65, 20, 24, 14, "#ecede8");
+    plant(x + 150, y + 82, 0.92);
+  }
+  for (let y = 305; y < depth - 144; y += 296) {
+    glass(219, y, 65);
+    glass(775, y, 65);
+  }
+  for (const x of [258, 742]) plant(x, depth - 38, 1.12);
+  plane(0, depth - 4, 2, W, 4, "#96acb0");
+  front(3, depth, 0, 994, 22, "#aac6d062");
+  box(0, depth - 3, 22, W, 3, 2, "#eff6ee", "#7c8889");
 }
 
-function plant(c: Brush, x: number, y: number, small = false) {
-  const n = small ? 1 : 2;
-  shadow(c, x, y - 2, 6 * n);
-  for (const [side, h, spread] of [[1, 12, 2], [-1, 9, 5], [1, 8, 5], [-1, 7, 1], [1, 5, 3], [-1, 4, 5]]) {
-    for (let j = 0; j < h; j++) {
-      const dx = Math.sin(j / h * Math.PI / 2) * spread * side;
-      const size = j === h - 1 || j < h / 3 ? 1 : 2;
-      const dy = y - (5 + j) * n;
-      box(c, x + (dx - size) * n, dy, size * n, n, j < h / 2 ? "#26685b" : "#75c578");
-      box(c, x + dx * n, dy, size * n, n, j < h / 2 ? "#174d51" : "#309571");
-    }
+export function person(c: Ctx, p: Point, index: number, moving: boolean, phase: number) {
+  c.save();
+  c.translate(p.x, p.y);
+  const jacket = ["#20334a", "#484d57", "#305864", "#64534e", "#39485d"][index % 5];
+  const skin = ["#bc8363", "#e0ab88", "#865440", "#d49d76"][index % 4];
+  const hair = ["#29272a", "#43312d", "#272326", "#6f5648", "#c6b08e"][index % 5];
+  function limb(x: number, y: number, a: number, b: number, w: number, color: string) {
+    c.strokeStyle = color;
+    c.lineWidth = w;
+    c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(x, y);
+    c.lineTo(a, b);
+    c.stroke();
   }
-  box(c, x - 4 * n, y - 5 * n, 8 * n, 5 * n, "#753b43");
-  box(c, x - 3 * n, y - 5 * n, 5 * n, 4 * n, "#d47652");
-  box(c, x - 5 * n, y - 6 * n, 10 * n, 2 * n, "#ffa865");
+  function oval(x: number, y: number, w: number, h: number, color: string) {
+    c.fillStyle = color;
+    c.beginPath();
+    c.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
+    c.fill();
+  }
+  const step = moving ? Math.sin(phase) * 7 : 0;
+  if (moving) oval(0, 0, 17, 5, "#17283142");
+  for (const sign of [-1, 1]) {
+    limb(sign * 6, -30, sign * (6 + step), -4, 8, jacket);
+    limb(sign * (6 + step), -4, sign * (6 + step) - 4, -3, 5, "#15232f");
+    limb(sign * 11, -50, sign * (16 + step * 0.3), moving ? -31 : -54, 7, jacket);
+    oval(sign * (16 + step * 0.3), moving ? -29 : -56, 3, 3, skin);
+  }
+  limb(0, -49, 0, -31, 23, jacket);
+  limb(-9, -52, 9, -52, 10, jacket);
+  limb(0, -57, 0, -55, 11, "#e2e9ee");
+  oval(0, -65, 9, 11, skin);
+  oval(1, -68, 9, 9, hair);
+  oval(0, -64, 8, 6, hair);
+  if (index % 3 === 1) oval(6, -62, 6, 8, hair);
+  c.restore();
 }
 
-function library(c: Brush) {
-  const spines = ["#9b5eb0", "#f17163", "#e4ae60", "#598abe", "#489f87"];
-  box(c, 7, 21, 53, 68, ink);
-  box(c, 9, 21, 49, 65, "#82465a");
-  for (let y = 35; y <= 81; y += 15) {
-    box(c, 12, y - 12, 43, 13, "#342743");
-    for (let x = 13; x < 54; x += 4) {
-      const h = 6 + (x * y + x) % 5;
-      box(c, x, y - h, 3, h, spines[(x + Math.floor(y / 3)) % 5]);
-      box(c, x, y - h + 1, 2, 1, "#ffddbb90");
-      box(c, x + 2, y - h, 1, h, "#32213d55");
+export function workstation(
+  c: Ctx,
+  plan: Plan,
+  seat: Point,
+  index: number,
+  active: boolean,
+  selected: boolean,
+  away: boolean,
+  phase: number,
+) {
+  const { pt, shadow, box, front, plane, oval, gradient } = draw(c, plan);
+  const { x, y } = seat;
+  const w = index === 0 ? 158 : 135;
+  shadow(x, y + 17, w * 0.83, 50);
+  if (selected) plane(x - w / 2 - 6, y - 32, 2, w + 12, 108, "#94f3da14", "#86d4cf");
+  for (const dx of [-w / 2 + 6, w / 2 - 12]) box(x + dx, y - 21, 2, 6, 44, 35, "#5c6567", "#202d37");
+  box(
+    x - w / 2,
+    y - 28,
+    37,
+    w,
+    55,
+    5,
+    index === 0 ? "#c09c7a" : "#dbd6ca",
+    index === 0 ? "#865f43" : "#a8a59e",
+    "#887d73",
+  );
+  for (const k of [-1, 1]) {
+    const u = x + k * 23;
+    plane(u - 10, y - 13, 43, 20, 11, "#7b8687");
+    box(u - 2, y - 9, 43, 4, 3, 10, "#acb7b8", "#44545d");
+    box(u - 22, y - 13, 50, 44, 3, 28, "#4b5b61", "#17242f");
+    front(
+      u - 20,
+      y - 10,
+      52,
+      40,
+      24,
+      gradient(pt(u, y, 76), pt(u, y, 52), active ? "#1c888a" : "#204056", "#162d39"),
+    );
+    if (phase < 0) continue;
+    for (let j = 0; j < 5; j++) {
+      const n = active ? Math.floor(phase + j) % 5 : 0;
+      if (k < 0)
+        front(u - 17, y - 10, 71 - j * 4, 9 + ((j * 21 + n * 3) % 24), 1.6, j % 2 ? "#7899ad" : "#8ecbcb");
+      else front(u - 17 + j * 7, y - 10, 55, 4, 4 + ((j * 8 + n) % 14), active ? "#83edcb" : "#6892a9");
     }
-    box(c, 11, y, 45, 1, oak);
   }
-  box(c, 6, 19, 55, 3, light);
-  box(c, 6, 22, 55, 2, "#854859");
-  box(c, 9, 25, 1, 60, oak);
-  plant(c, 13, 88, true);
+  plane(x - 17, y + 8, 43, 32, 11, "#52616a");
+  for (let j = 0; j < 3; j++) plane(x - 16, y + 10 + j * 3, 44, 29, 1, "#819099");
+  plane(x - w / 2 + 6, y - 8, 43, 15, 22, "#374f5a");
+  oval(pt(x + 54, y + 7, 44), 5, 3, "#a39584");
+  front(x + 49, y + 7, 44, 10, 10, "#e1dfd5");
+  oval(pt(x + 54, y + 7, 54), 5, 3, "#fafafa");
+  oval(pt(x + 54, y + 7, 54), 4, 2, "#765645");
+  const v = y + 48;
+  shadow(x, v, 35, 18);
+  box(x - 3, v - 3, 1, 6, 6, 21, "#adb8b8", "#899ba1");
+  box(x - 16, v - 13, 20, 32, 27, 5, "#374a5a", "#1b2c3b");
+  if (!away) person(c, pt(x, v), index, false, phase);
+  box(x - 16, v + 9, 20, 32, 5, 26, "#52616e", "#1a2a36");
+  for (let i = 0; i < 7; i++) front(x - 13, v + 14, 24 + i * 3, 26, 1, "#344450");
+  box(x - 2, v + 15, 16, 4, 3, 18, "#b9c3c6", "#77838b");
 }
 
-function academy(c: Brush, x: number) {
-  box(c, x, 20, 53, 38, ink);
-  box(c, x + 1, 21, 51, 35, oak);
-  box(c, x + 3, 23, 47, 31, "#224655");
-  for (let i = 0; i < 4; i++) {
-    box(c, x + 6, 28 + i * 4, 15 - i * 2, 1, "#a1cdb8");
-    box(c, x + 27 + 4 * i, 41 - i * i, 3, 7 + i * i, i % 2 ? mint : "#ffbc6d");
-  }
-  box(c, x + 24, 48, 21, 1, "#a1cdb8");
-  box(c, x + 6, 52, 6, 2, "#ffebde");
-  box(c, x, 55, 53, 1, light);
-  // Teacher's table with a pile of textbooks.
-  box(c, x + 3, 75, 47, 14, ink);
-  box(c, x + 5, 77, 43, 10, oak);
-  box(c, x + 11, 80, 31, 9, "#673955");
-  box(c, x + 1, 72, 51, 3, light);
-  ["#a56799", "#69c1aa", "#fc7760"].forEach((color, i) => {
-    box(c, x + 8 + (i % 2) * 2, 69 - i * 3, 13, 3, color);
-    box(c, x + 9 + (i % 2) * 2, 70 - i * 3, 12, 1, "#fff0cb");
-  });
-  plant(c, x + 43, 72, true);
-}
-
-function lamp(c: Brush, x: number) {
-  box(c, x, 0, 1, 18, ink);
-  box(c, x - 3, 17, 7, 4, "#863d4e");
-  box(c, x - 6, 20, 13, 4, "#e78048");
-  box(c, x - 8, 24, 17, 2, light);
-  box(c, x - 4, 26, 9, 2, "#fffbc0");
-  halo(c, x, 28, 32, "#ffc85c76");
-}
-
-function lounge(c: Brush, y: number) {
-  shadow(c, 35, y, 26);
-  box(c, 9, y - 22, 51, 23, ink);
-  box(c, 11, y - 23, 47, 19, "#356684");
-  box(c, 12, y - 23, 45, 2, "#68b3af");
-  box(c, 12, y - 11, 45, 7, "#52999c");
-  box(c, 34, y - 21, 1, 17, "#244762");
-  for (const x of [8, 54]) {
-    box(c, x, y - 14, 7, 13, "#2f516e");
-    box(c, x, y - 15, 7, 4, "#5aa5a8");
-  }
-  box(c, 17, y - 20, 10, 9, "#c85958");
-  box(c, 18, y - 19, 8, 7, "#f39665");
-  // A sleeping ginger cat.
-  box(c, 30, y - 14, 19, 6, "#aa5544");
-  box(c, 32, y - 16, 15, 6, "#ec9051");
-  box(c, 42, y - 20, 2, 5, oak);
-  box(c, 49, y - 20, 2, 5, oak);
-  box(c, 42, y - 18, 9, 8, "#ffbd75");
-  box(c, 43, y - 14, 2, 1, ink);
-  box(c, 48, y - 14, 2, 1, ink);
-  box(c, 45, y - 12, 3, 2, "#fff2d0");
-  for (const dx of [33, 37]) box(c, dx, y - 16, 2, 3, "#b95c40");
-  box(c, 28, y - 11, 3, 6, "#ec9051");
-  box(c, 28, y - 5, 5, 2, "#ffbd75");
-}
-
-function archive(c: Brush, x: number, y: number) {
-  shadow(c, x, y, 23);
-  box(c, x - 22, y - 22, 44, 24, ink);
-  for (const dx of [-20, 1]) {
-    for (const dy of [-20, -10]) {
-      box(c, x + dx, y + dy, 19, 9, "#53617d");
-      box(c, x + dx, y + dy, 19, 1, "#7889a6");
-      box(c, x + dx + 6, y + dy + 3, 7, 3, ink);
-      box(c, x + dx + 7, y + dy + 3, 5, 2, "#ebdfb7");
-    }
-  }
-  box(c, x - 23, y - 25, 46, 4, "#9295b1");
-  box(c, x - 13, y - 36, 15, 12, "#c17d5c");
-  box(c, x - 14, y - 36, 17, 3, light);
-  box(c, x - 9, y - 31, 6, 3, "#ffe2c3");
-  plant(c, x + 13, y - 25, true);
-}
-
-export function room(c: Brush, w: number, h: number) {
-  box(c, 0, 0, w, h, "#35304d");
-  box(c, 0, 7, w, 72, "#65506d");
-  for (let x = 0; x < w; x += 9) box(c, x, 7, 1, 70, "#493e60");
-  sky(c, w);
-  // Staggered floor planks with the windows reflected down the middle.
-  for (let y = 85; y < h; y += 9) {
-    for (let x = -(y % 4) * 14; x < w; x += 56) {
-      box(c, x, y, 55, 8, (x + y) % 3 ? "#8c5259" : "#854957");
-      box(c, x + 1, y, 53, 1, "#b46a5d");
-      box(c, x + 14 + y % 15, y + 3, 13, 1, "#613d534a");
-      box(c, x + 2, y + 2, 1, 1, "#613d53");
-    }
-  }
-  box(c, 0, 85, w, 9, "#24173144");
-  halo(c, w / 2, 93, 119, "#ffca7445");
-  library(c);
-  academy(c, w - 60);
-  lamp(c, 66);
-  lamp(c, w - 66);
-  if (w >= 340) {
-    lamp(c, w / 2);
-    plant(c, 78, 91);
-    plant(c, w - 78, 91);
-  }
-  // Woven rug, with fringe at the edges.
-  const left = w > 350 ? 86 : 70;
-  const span = w - left * 2;
-  for (let y = 103; y < h - 21; y += 3) box(c, left - 3, y, span + 6, 1, "#f5be8f");
-  box(c, left, 100, span, h - 119, "#265268");
-  box(c, left + 2, 102, span - 4, h - 123, "#db9c69");
-  box(c, left + 3, 103, span - 6, h - 125, "#357081");
-  box(c, left + 6, 106, span - 12, h - 131, "#284759");
-  for (let y = 110; y < h - 29; y += 6) {
-    for (let x = left + 9 + y % 4; x < w - left - 8; x += 9) box(c, x, y, 3, 1, "#356075");
-  }
-  for (const x of [left + 13, w - left - 14]) {
-    for (const y of [113, h - 33]) {
-      for (let i = -4; i <= 4; i++) {
-        const r = 4 - Math.abs(i);
-        box(c, x - r, y + i, 1, 1, "#ce956b");
-        box(c, x + r, y + i, 1, 1, "#ce956b");
-      }
-      box(c, x - 1, y - 1, 3, 3, "#6ba9a1");
-    }
-  }
-  lounge(c, 138);
-  archive(c, w - 34, 142);
-  if (h > 250) {
-    for (let y = 220; y < h - 50; y += 78) {
-      plant(c, 19, y);
-      plant(c, w - 19, y);
-    }
-  }
-  for (const x of [15, w - 15]) {
-    plant(c, x, h - 7);
-    plant(c, x < w / 2 ? x + 16 : x - 16, h - 8, true);
-  }
-  halo(c, 20, 99, 97, "#ffc6752e");
-  halo(c, w - 20, 99, 97, "#ffd57c2e");
-  const shade = c.createLinearGradient(0, h - 45, 0, h);
-  shade.addColorStop(0, "#261f4300");
-  shade.addColorStop(1, "#261f4366");
-  c.fillStyle = shade;
-  c.fillRect(0, h - 45, w, 45);
-  box(c, 0, h - 6, w, 6, ink);
-  box(c, 0, h - 7, w, 1, "#eda478");
-}
-
-// Each character cell occupies one pixel on the source canvas.
-const head = [
-  "     ########     ",
-  "   ##HHHHHHHH##   ",
-  "  #HHLHHHHHLLHH#  ",
-  " #HHLLLLHHHHHLHH# ",
-  " #HHHHHHHHHHHHHH# ",
-  "#HHHhhHHHHHhhHHHH#",
-  "#HHhFFhhHHhFFhHHH#",
-  "#HhFFSSShhFFFFhHH#",
-  "#hhFFFFFFFFFFFFhh#",
-  "#EhF##FFFFFF##FhE#",
-  "#EhF##FFFFFF##FhE#",
-  "#EhF##FFFFFF##FhE#",
-  " ##FRRFFFFFFRRF## ",
-  "  #FFFFFFFFFFFF#  ",
-  "   #SFFFFFFFFS#   ",
-  "    ##SSSSSS##    ",
-  "      ######      ",
-];
-const palettes = [
-  ["#347594", "#5cbabd", "#f9bd8c", "#df8866", mint],
-  ["#84435b", "#d37673", "#e69b62", "#ad5748", "#ffa09a"],
-  ["#7c5995", "#b994d8", "#ffcda5", "#dd8e70", "#ccafff"],
-  ["#453051", "#78556b", "#b56d52", "#8a4a48", "#ffd377"],
-  ["#ae5f4a", "#ffc46f", "#ffd1a0", "#da886d", "#9bbafa"],
-];
-
-export function person(c: Brush, p: Point, index: number, tick: number, walking: boolean) {
-  const x = round(p.x);
-  const stride = walking && tick % 4 < 2;
-  const y = round(p.y) - (stride ? 1 : 0);
-  const [H, L, F, S, E] = palettes[index % palettes.length];
-  const colors: Record<string, string> = { "#": ink, H, L, F, S, E, R: "#e97c6f", h: "#302443" };
-  if (walking) shadow(c, x, y - 2, 8);
-  box(c, x - 6, y - 5, 5, stride ? 4 : 6, ink);
-  box(c, x + 1, y - 5, 5, stride ? 6 : 4, ink);
-  box(c, x - 7, y - 12, 14, 9, ink);
-  box(c, x - 6, y - 11, 12, 5, E);
-  box(c, x - 4, y - 8, 8, 4, H);
-  box(c, x - 1, y - 9, 2, 4, "#fff1ca");
-  box(c, x - 8, y - 7, 3, 3, F);
-  box(c, x + 5, y - 7, 3, 3, F);
-  const blink = tick > 0 && (tick + index * 5) % 48 < 2;
-  const top = y - 25 - ((tick + index) % 16 >= 9 ? 1 : 0);
-  head.forEach((line, j) => {
-    for (let i = 0; i < line.length; i++) {
-      const key = line[i];
-      if (key === " ") continue;
-      const closed = blink && j >= 9 && j < 11 && i > 3 && i < 14;
-      box(c, x - 9 + i, top + j, 1, 1, closed ? F : colors[key]);
-    }
-  });
-  if (index > 0 && index % 3 === 1) {
-    // Spectacles.
-    for (const side of [-4, 4]) {
-      box(c, x + side - 3, top + 8, 6, 1, ink);
-      box(c, x + side - 3, top + 12, 6, 1, ink);
-      box(c, x + side - 3, top + 9, 1, 3, ink);
-      box(c, x + side + 2, top + 9, 1, 3, ink);
-    }
-    box(c, x - 1, top + 9, 2, 1, ink);
-  }
-  if (index > 0 && index % 3 === 2) {
-    // A pair of noise-cancelling headphones.
-    box(c, x - 6, top - 1, 12, 2, E);
-    for (const side of [-1, 1]) {
-      box(c, x + side * 8 - 1, top + 3, 2, 6, E);
-      box(c, x + side * 9 - 2, top + 8, 4, 6, ink);
-      box(c, x + side * 9 - 1, top + 9, 2, 4, E);
-    }
-  }
-  if (!index) {
-    box(c, x - 5, top - 3, 10, 4, "#ffbd50");
-    for (const nx of [-5, -1, 3]) box(c, x + nx, top - 5, 2, 3, "#fff1a8");
-    box(c, x - 1, top - 2, 2, 2, "#d76656");
-    box(c, x - 5, top + 1, 10, 1, "#a95146");
-  }
-}
-
-/** The avatar sits behind the near edge, so the monitor can occlude their hands. */
-export function desk(c: Brush, { x, y }: Point, selected: boolean, busy: boolean, tick: number, away: boolean, index: number) {
-  shadow(c, x, y + 3, 30);
-  for (const dx of [-24, 17]) {
-    box(c, x + dx, y - 9, 7, 15, ink);
-    box(c, x + dx + 1, y - 6, 4, 11, "#854951");
-  }
-  box(c, x - 27, y - 11, 54, 10, ink);
-  box(c, x - 26, y - 10, 52, 6, "#be7858");
-  box(c, x - 26, y - 5, 52, 1, light);
-  box(c, x - 26, y - 4, 52, 2, "#904c4f");
-  box(c, x - 9, y - 25, 18, 15, ink);
-  box(c, x - 8, y - 24, 16, 14, "#536d93");
-  if (!away) person(c, { x, y: y - 9 }, index, tick, false);
-  box(c, x - 23, y - 23, 18, 14, ink);
-  box(c, x - 22, y - 22, 16, 11, "#345070");
-  box(c, x - 21, y - 21, 14, 9, "#142c4a");
-  box(c, x - 19, y - 19, 6, 1, mint);
-  box(c, x - 18, y - 17, busy ? 4 + tick % 8 : 4, 1, "#8cabdb");
-  box(c, x - 17, y - 15, busy ? 3 + tick % 4 : 2, 1, "#ffbc84");
-  box(c, x - 16, y - 10, 4, 3, ink);
-  box(c, x - 19, y - 8, 10, 2, ink);
-  if (busy) {
-    halo(c, x - 14, y - 15, 21, "#4af9ff50");
-    if (!away) box(c, x + 5, y - 12 + tick % 3, 3, 3, "#ffb876");
-  }
-  box(c, x - 5, y - 9, 13, 3, "#f3c695");
-  for (let dx = -4; dx <= 6; dx += 2) box(c, x + dx, y - 8, 1, 1, ink);
-  box(c, x + 16, y - 14, 6, 5, "#ffefc7");
-  box(c, x + 22, y - 13, 2, 3, "#f5c496");
-  box(c, x + 17, y - 14, 4, 1, "#743d51");
-  if (tick) box(c, x + 18 + tick % 3, y - 16 - tick % 8, 1, 3, "#ffefd574");
-  if (selected) {
-    for (const sign of [-1, 1]) {
-      box(c, x + 30 * sign, y + 1, 2, 7, mint);
-      box(c, x + (sign < 0 ? -30 : 24), y + 6, 8, 2, mint);
-    }
-  }
-}
-
-export function envelope(c: Brush, from: Point, to: Point, progress: number) {
-  function path(t: number) {
-    return {
-      x: round(from.x + (to.x - from.x) * t),
-      y: round(from.y + (to.y - from.y) * t - 18 - Math.sin(t * Math.PI) * 25),
-    };
-  }
-  for (let i = 1; i < 16; i++) {
-    const { x, y } = path(i / 16);
-    box(c, x, y, 2, 2, mint);
-  }
-  const { x, y } = path(progress);
-  halo(c, x, y, 14, "#99ffff80");
-  box(c, x - 6, y - 4, 13, 9, ink);
-  box(c, x - 5, y - 3, 11, 7, "#fff6d6");
-  for (let i = 0; i < 5; i++) {
-    box(c, x + i, y - (i >> 1), 1, 1, "#b06b56");
-    box(c, x - i, y - (i >> 1), 1, 1, "#b06b56");
-  }
+export function transfer(c: Ctx, from: Point, to: Point, t: number) {
+  c.save();
+  c.strokeStyle = "#b3f3ec";
+  c.lineWidth = 2;
+  c.setLineDash([5, 5]);
+  c.beginPath();
+  c.moveTo(from.x, from.y);
+  const mid = { x: (from.x + to.x) / 2 + 64, y: Math.min(from.y, to.y) - 76 };
+  c.quadraticCurveTo(mid.x, mid.y, to.x, to.y);
+  c.stroke();
+  const along = (a: number, b: number, d: number) => a * (1 - t) ** 2 + 2 * t * (1 - t) * b + d * t * t;
+  c.beginPath();
+  c.arc(along(from.x, mid.x, to.x), along(from.y, mid.y, to.y), 6, 0, Math.PI * 2);
+  c.shadowColor = "#59fdeb";
+  c.shadowBlur = 15;
+  c.fillStyle = "#d5fffa";
+  c.fill();
+  c.restore();
 }

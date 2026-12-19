@@ -1,8 +1,8 @@
-import { ArrowLeft, MessageSquare } from "lucide-react";
+import { MessageSquare } from "lucide-react";
 import type { Metadata } from "next";
 import { World } from "@/components/agents/world";
 import { AgentConversation } from "@/components/agents/world-conversation";
-import { ButtonLink, PageHeader, buttonClass } from "@/components/ui";
+import { PageHeader, buttonClass } from "@/components/ui";
 import { adminContext } from "@/server/context";
 import { createRuntimeDeps, getOverview } from "@/services/agents";
 import { getWorld } from "@/services/agents/world";
@@ -21,14 +21,9 @@ export default async function WorldPage() {
         eyebrow="Admin · Agents"
         title="Agent World"
         actions={
-          <>
-            <ButtonLink href="/admin/agents" variant="secondary">
-              <ArrowLeft aria-hidden size={16} /> Agents
-            </ButtonLink>
-            <a href="#agent-message" className={buttonClass()}>
-              <MessageSquare aria-hidden size={16} /> Talk to Super Agent
-            </a>
-          </>
+          <a href="#agent-message" className={buttonClass()}>
+            <MessageSquare aria-hidden size={16} /> Talk to Super Agent
+          </a>
         }
       />
       <World initial={initial} demo={process.env.AGENTS_FAKE_PROVIDER === "1"}>
