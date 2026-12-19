@@ -101,6 +101,11 @@ export interface LlmProvider {
    * Cleared again by the next successful call.
    */
   needsLogin?(): boolean;
+  /**
+   * CLI transports only: ask the CLI whether anybody is logged in (cheap, cached for a short time).
+   * Returns true/false, or null when it cannot tell. Updates what needsLogin() reports.
+   */
+  checkLogin?(): Promise<boolean | null>;
   /** Human instruction shown in the UI when login is needed, e.g. "Run `claude login`". */
   readonly loginHint?: string;
   /** Throws ProviderHttpError on failure. */

@@ -225,6 +225,16 @@ describe("adoptTrendingRepo", () => {
     }
   });
 
+  it("shows GitHub's own reason on a 403 (it is not always a rate limit) and redacts secrets in it", async () => {
+    const { deps } = setup();
+    const body = JSON.stringify({ message: `Access to this repository is blocked for this session. token ${TOKEN}` });
+    const fetchImpl = vi.fn(async () => new Response(body, { status: 403 })) as unknown as typeof fetch;
+    const err = await adoptTrendingRepo(deps, { fetchImpl, now: NOW, githubToken: TOKEN }).catch((e) => e);
+    expect(err.message).toContain("Access to this repository is blocked");
+    expect(err.message).toMatch(/HTTP 403/);
+    expect(err.message).not.toContain(TOKEN);
+  });
+
   it("redacts the token from network errors and thrown messages", async () => {
     const { deps } = setup();
     const fetchImpl = vi.fn(async () => {

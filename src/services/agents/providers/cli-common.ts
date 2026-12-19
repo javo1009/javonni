@@ -151,7 +151,37 @@ const loginState = new Map<string, boolean>();
 export const setLoginNeeded = (cli: string, needed: boolean): void => void loginState.set(cli, needed);
 export const isLoginNeeded = (cli: string): boolean => loginState.get(cli) === true;
 /** Test helper. */
-export const resetLoginState = (): void => loginState.clear();
+export const resetLoginState = (): void => {
+  loginState.clear();
+  loginChecks.clear();
+};
+
+const LOGIN_CHECK_TTL_MS = 30_000;
+const loginChecks = new Map<string, { at: number; value: Promise<boolean | null> }>();
+
+/**
+ * Run a CLI's own "am I logged in?" command at most once per 30 s and remember the answer
+ * (also as the process-wide needs-login flag). `parse` gets exit code + output and returns
+ * true/false, or null when the output is not understood.
+ */
+export function cachedLoginCheck(
+  label: { cli: string },
+  nowMs: number,
+  runCheck: () => Promise<{ exitCode: number; stdout: string; stderr: string }>,
+  parse: (r: { exitCode: number; stdout: string; stderr: string }) => boolean | null,
+): Promise<boolean | null> {
+  const hit = loginChecks.get(label.cli);
+  if (hit && nowMs - hit.at < LOGIN_CHECK_TTL_MS) return hit.value;
+  const value = runCheck()
+    .then(parse)
+    .catch(() => null)
+    .then((loggedIn) => {
+      if (loggedIn !== null) setLoginNeeded(label.cli, !loggedIn);
+      return loggedIn;
+    });
+  loginChecks.set(label.cli, { at: nowMs, value });
+  return value;
+}
 
 export type CliLabel = { provider: ProviderId; cli: "claude" | "codex"; loginCommand: string };
 

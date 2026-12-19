@@ -2,6 +2,7 @@ import * as z from "zod";
 import { ProviderHttpError, type LlmProvider, type LlmRequest, type LlmResponse } from "@/domain/agents/types";
 import {
   buildCliPrompt,
+  cachedLoginCheck,
   estimateTokens,
   isLoginNeeded,
   mapCliFailure,
@@ -10,7 +11,7 @@ import {
   setLoginNeeded,
   type CliLabel,
 } from "./cli-common";
-import { findBinary, readCliSettings, runCli, type Env, type RunCli } from "./cli-runner";
+import { findBinary, PROBE_TIMEOUT_MS, readCliSettings, runCli, type Env, type RunCli } from "./cli-runner";
 
 // Adapter for the user's own logged-in `claude` CLI (Claude Code). Opt-in: providers/index.ts only
 // creates it when AGENTS_USE_CLAUDE_CLI=1. The CLI runs with NO tools, no MCP servers, no slash
@@ -105,6 +106,23 @@ export function createClaudeCliProvider(env: Env, deps: CliDeps = {}): LlmProvid
     loginHint: CLAUDE_LOGIN_HINT,
     isConfigured: () => find(bin, env) !== null,
     needsLogin: () => isLoginNeeded(LABEL.cli),
+    // `claude auth status` prints JSON like {"loggedIn": true, ...}.
+    checkLogin: () => {
+      if (find(bin, env) === null) return Promise.resolve(null);
+      return cachedLoginCheck(
+        LABEL,
+        now().getTime(),
+        () => run({ bin, args: ["auth", "status"], stdin: "", env, timeoutMs: PROBE_TIMEOUT_MS }),
+        (r) => {
+          try {
+            const j = JSON.parse(r.stdout) as { loggedIn?: unknown };
+            return typeof j.loggedIn === "boolean" ? j.loggedIn : null;
+          } catch {
+            return /not logged in/i.test(`${r.stdout}\n${r.stderr}`) ? false : null;
+          }
+        },
+      );
+    },
     async complete(req: LlmRequest): Promise<LlmResponse> {
       const model = readModelFromEnv(env, "AGENTS_CLAUDE", req.tier);
       const prompt = buildCliPrompt(req);

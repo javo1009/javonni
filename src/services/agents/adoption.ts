@@ -76,10 +76,26 @@ async function githubGet(
   return res;
 }
 
-function failFromStatus(res: Response, what: string, token?: string): never {
+/** GitHub's own explanation (JSON `message`), shortened and with secrets removed. */
+async function githubMessage(res: Response, token?: string): Promise<string> {
+  try {
+    const body = (await res.text()).slice(0, 2000);
+    const m = (JSON.parse(body) as { message?: unknown }).message;
+    return typeof m === "string" ? redactSecrets(m, token).replace(/\s+/g, " ").slice(0, 160) : "";
+  } catch {
+    return "";
+  }
+}
+
+async function failFromStatus(res: Response, what: string, token?: string): Promise<never> {
   if (res.status === 403 || res.status === 429) {
-    const hint = token ? "" : " Set GITHUB_TOKEN to raise the limit.";
-    throw new Error(`GitHub API rate limit or access limit hit while ${what} (HTTP ${res.status}).${hint}`);
+    // 403 is not always a rate limit: it can also mean the repository is blocked or this
+    // environment may not read it, so show GitHub's own reason.
+    const reason = await githubMessage(res, token);
+    const hint = token ? "" : " If it is a rate limit, set GITHUB_TOKEN to raise it.";
+    throw new Error(
+      `GitHub refused the request (rate limit or access restriction) while ${what} (HTTP ${res.status}${reason ? `: ${reason}` : ""}).${hint}`,
+    );
   }
   if (res.status === 401) {
     throw new Error(`GitHub rejected the credentials while ${what} (HTTP 401). Check GITHUB_TOKEN or remove it.`);
@@ -99,7 +115,7 @@ async function searchTrending(
     token,
     "searching trending repositories",
   );
-  if (!res.ok) failFromStatus(res, "searching trending repositories", token);
+  if (!res.ok) await failFromStatus(res, "searching trending repositories", token);
   let json: unknown;
   try {
     json = await res.json();
@@ -128,7 +144,7 @@ async function fetchReadme(
     "fetching the README",
   );
   if (res.status === 404) return "";
-  if (!res.ok) failFromStatus(res, "fetching the README", token);
+  if (!res.ok) await failFromStatus(res, "fetching the README", token);
   return (await res.text()).slice(0, README_CHAR_CAP);
 }
 

@@ -151,6 +151,14 @@ export async function getOverview(
   const live = new Map(
     ((isDeps(deps) ? providersOf.get(deps) : undefined) ?? createProviders(env)).map((p) => [p.id, p]),
   );
+  // Ask each configured CLI whether it is logged in (cached ~30 s), so "Needs login" shows up
+  // before the first failed call instead of only after it.
+  await Promise.all(
+    PROVIDERS.map((id) => {
+      const p = live.get(id);
+      return p?.isConfigured() ? (p.checkLogin?.() ?? null) : null;
+    }),
+  );
   const providers: ProviderView[] = PROVIDERS.map((id) => {
     const s = stored.get(id);
     const active = s && s.exhaustedUntil.getTime() > now.getTime();

@@ -1,6 +1,7 @@
 import { ProviderHttpError, type LlmProvider, type LlmRequest, type LlmResponse } from "@/domain/agents/types";
 import {
   buildCliPrompt,
+  cachedLoginCheck,
   estimateTokens,
   isLoginNeeded,
   mapCliFailure,
@@ -10,7 +11,7 @@ import {
   type CliLabel,
 } from "./cli-common";
 import type { CliDeps } from "./claude-cli";
-import { findBinary, readCliSettings, runCli, type Env } from "./cli-runner";
+import { findBinary, PROBE_TIMEOUT_MS, readCliSettings, runCli, type Env } from "./cli-runner";
 
 // Adapter for the user's own logged-in `codex` CLI (OpenAI Codex CLI), non-interactive `codex exec`.
 // NOT live-tested in the development sandbox (codex is not installed there): flags and the JSONL
@@ -150,6 +151,21 @@ export function createCodexCliProvider(env: Env, deps: CliDeps = {}): LlmProvide
     loginHint: CODEX_LOGIN_HINT,
     isConfigured: () => find(bin, env) !== null,
     needsLogin: () => isLoginNeeded(LABEL.cli),
+    // `codex login status` prints "Logged in using ..." (exit 0) or "Not logged in" (exit 1).
+    checkLogin: () => {
+      if (find(bin, env) === null) return Promise.resolve(null);
+      return cachedLoginCheck(
+        LABEL,
+        now().getTime(),
+        () => run({ bin, args: ["login", "status"], stdin: "", env, timeoutMs: PROBE_TIMEOUT_MS }),
+        (r) => {
+          const text = `${r.stdout}\n${r.stderr}`;
+          if (/not logged in/i.test(text)) return false;
+          if (r.exitCode === 0 && /logged in/i.test(text)) return true;
+          return null;
+        },
+      );
+    },
     async complete(req: LlmRequest): Promise<LlmResponse> {
       const model = readModelFromEnv(env, "AGENTS_CODEX", req.tier);
       const prompt = buildCliPrompt(req);

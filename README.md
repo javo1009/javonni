@@ -120,7 +120,7 @@ The app does not need API keys. It launches the vendors' own command-line tools,
    - `claude login`
 3. In `.env.local` set `AGENTS_USE_CLAUDE_CLI=1` to let the app use the Claude CLI. It is off by default, see "Limits and policy" below. The Codex CLI is used automatically as soon as `codex` is on the PATH.
 4. Check it: `npm run agents:doctor`. For each provider it shows the transport (CLI login or API key), whether the CLI or key is present, the CLI version, and makes one tiny test call. The verdict is one of: ok, not installed (with the install command), needs login (with the exact command), usage limit until a time, or other error. It exits 0 when at least one provider is ok. `npm run agents:doctor -- --no-call` checks the setup without spending any usage. It needs no database.
-5. Open `/admin/agents`. The "AI providers" card shows each provider's transport and state (Available, Needs login, Limit reached until ..., or Not installed or no key). If a call later fails because the login expired, the card shows "Needs login" with the command to run.
+5. Open `/admin/agents`. The "AI providers" card shows each provider's transport and state (Available, Needs login, Limit reached until ..., or Not installed or no key). The page asks each CLI for its login status (`claude auth status`, `codex login status`, cached for about 30 seconds), so "Needs login" shows before the first failed call, with the command to run.
 
 Optional: API keys still work. If `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set, that provider uses the HTTP API instead of the CLI (a key always wins). Mixing is fine, for example Codex by login and Claude by key.
 

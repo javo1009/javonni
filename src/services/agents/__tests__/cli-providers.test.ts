@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyError, cooldownUntil } from "@/domain/agents/failover";
 import { ProviderHttpError, type LlmRequest } from "@/domain/agents/types";
-import { parseResetMs, resetLoginState } from "../providers/cli-common";
+import { mapCliFailure, parseResetMs, resetLoginState } from "../providers/cli-common";
 import { buildClaudeArgs, createClaudeCliProvider, parseClaudeOutput } from "../providers/claude-cli";
 import { buildCodexArgs, createCodexCliProvider, parseCodexOutput } from "../providers/codex-cli";
 import {
@@ -738,5 +738,53 @@ describe("createProviders transport selection", () => {
     const p = createClaudeCliProvider({ AGENTS_CLAUDE_BIN: "/opt/claude-x" }, { run: run as unknown as RunCli, find: () => "/opt/claude-x" });
     await p.complete(REQ);
     expect(seen).toEqual(["/opt/claude-x"]);
+  });
+});
+
+describe("login status check (checkLogin)", () => {
+  const ok = (stdout: string, exitCode = 0) => async () => ({ stdout, stderr: "", exitCode });
+  const find = () => "/usr/bin/x";
+
+  it("claude: reads loggedIn from `claude auth status` JSON and updates needsLogin", async () => {
+    const p = createClaudeCliProvider({}, { run: ok('{"loggedIn": false}'), find } as never);
+    expect(await p.checkLogin?.()).toBe(false);
+    expect(p.needsLogin?.()).toBe(true);
+    resetLoginState();
+    const q = createClaudeCliProvider({}, { run: ok('{"loggedIn": true, "authMethod": "oauth_token"}'), find } as never);
+    expect(await q.checkLogin?.()).toBe(true);
+    expect(q.needsLogin?.()).toBe(false);
+  });
+
+  it("codex: the real `codex login status` outputs", async () => {
+    const out = createCodexCliProvider({}, { run: ok("Not logged in\n", 1), find } as never);
+    expect(await out.checkLogin?.()).toBe(false);
+    expect(out.needsLogin?.()).toBe(true);
+    resetLoginState();
+    const inn = createCodexCliProvider({}, { run: ok("Logged in using ChatGPT\n"), find } as never);
+    expect(await inn.checkLogin?.()).toBe(true);
+    expect(inn.needsLogin?.()).toBe(false);
+  });
+
+  it("unknown output or a failing check says null and changes nothing", async () => {
+    const weird = createCodexCliProvider({}, { run: ok("something else", 0), find } as never);
+    expect(await weird.checkLogin?.()).toBeNull();
+    resetLoginState();
+    const boom = createClaudeCliProvider({}, { run: (async () => { throw new Error("spawn failed"); }) as never, find } as never);
+    expect(await boom.checkLogin?.()).toBeNull();
+    expect(boom.needsLogin?.()).toBe(false);
+  });
+
+  it("does not run the check when the binary is missing", async () => {
+    const run = vi.fn();
+    const p = createCodexCliProvider({}, { run: run as never, find: () => null } as never);
+    expect(await p.checkLogin?.()).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("the real codex wording for a missing login is classified as login-needed and fatal", () => {
+    const text = "WARNING: proceeding, even though we could not create PATH aliases\nError: Not logged in. Run `codex login` or set CODEX_API_KEY.";
+    const r = mapCliFailure({ provider: "openai", cli: "codex", loginCommand: "codex login" }, text, new Date());
+    expect(r.needsLogin).toBe(true);
+    expect(classifyError("openai", r.error.status, r.error.body)).toBe("fatal");
   });
 });
