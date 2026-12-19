@@ -50,10 +50,13 @@ beforeAll(async () => {
   const cls = await createClass(t.db, teacher, { name: "Evening A" }, "2026-11-01");
   classId = cls.id;
   otherClassId = (await createClass(t.db, otherTeacher, { name: "Other" }, "2026-11-01")).id;
+  // joinedAt defaults to the database clock; pin it to the scenario's date, otherwise the
+  // suite starts failing once the real date passes the homework due dates below.
+  const joinedAt = new Date("2026-11-01T00:00:00Z");
   await t.db.insert(enrollments).values([
-    { classId, studentId: s1.id },
-    { classId, studentId: s2.id },
-    { classId: otherClassId, studentId: outsider.id },
+    { classId, studentId: s1.id, joinedAt },
+    { classId, studentId: s2.id, joinedAt },
+    { classId: otherClassId, studentId: outsider.id, joinedAt },
   ]);
 });
 afterAll(() => t.drop());
