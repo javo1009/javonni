@@ -1,10 +1,14 @@
 import { closeDb, getDb } from "../src/db/client";
-import { adoptTrendingRepo, redactSecrets } from "../src/services/agents/adoption";
+import {
+  adoptTrendingRepo,
+  formatDryRunReport,
+  redactSecrets,
+} from "../src/services/agents/adoption";
 import { createRuntimeDeps } from "../src/services/agents";
 
 // Weekly job: adopt the most-starred new GitHub repo we have not studied yet.
-//   npm run agents:weekly              # real run (needs LLM keys + DATABASE_URL)
-//   npm run agents:weekly -- --dry-run # only shows which repo would be adopted
+//   npm run agents:weekly              # real run (needs provider + DATABASE_URL)
+//   npm run agents:weekly -- --dry-run # lists candidates with rejection reasons and chosen repo
 
 async function main() {
   const dryRun = process.argv.includes("--dry-run");
@@ -12,21 +16,30 @@ async function main() {
 
   const db = getDb();
   const deps = createRuntimeDeps(db);
-  const result = await adoptTrendingRepo(deps, { dryRun, githubToken: token });
+  const result = await adoptTrendingRepo(deps, {
+    dryRun,
+    githubToken: token,
+    trigger: "cron",
+  });
+
+  if (dryRun) {
+    console.log(formatDryRunReport(result));
+    return;
+  }
 
   switch (result.status) {
     case "none-found":
-      console.log("No trending repositories found this week.");
+      console.log("No eligible trending repositories found this week.");
       break;
     case "already-adopted":
-      console.log("All of this week's top repositories are already adopted. Nothing to do.");
-      break;
-    case "dry-run":
-      console.log(`[dry-run] Would adopt ${result.repo?.fullName} (${result.repo?.stars} stars): ${result.repo?.url}`);
+      console.log("All eligible trending repositories are already adopted. Nothing to do.");
       break;
     case "adopted":
       console.log(`Adopted ${result.repo?.fullName} (${result.repo?.stars} stars): ${result.repo?.url}`);
       console.log(`Summary: ${result.summary}`);
+      break;
+    case "dry-run":
+      console.log(formatDryRunReport(result));
       break;
   }
 }

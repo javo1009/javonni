@@ -33,6 +33,8 @@ export type MemoryItem = {
   importance: number;
   /** Where it came from: "chat", "weekly-trending", "compaction", … */
   source: string;
+  /** Number of original memories merged into this memory, if compacted. */
+  compactedFrom?: number | null;
   createdAt: Date;
 };
 

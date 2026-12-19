@@ -1,6 +1,7 @@
 import { asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import {
   adoptedRepos,
+  adoptionRuns,
   agentEvents,
   agentMemories,
   agentMessages,
@@ -12,7 +13,7 @@ import type { Db } from "@/services/types";
 import { canSpawn } from "@/domain/agents/gamification";
 import { DEFAULT_LIMITS } from "@/domain/agents/types";
 import { addProgress, createWorldRecorder, inheritLessons, lockWorld } from "./world-store";
-import type { AgentStore } from "./store-types";
+import type { AdoptionRunRecord, AgentStore } from "./store-types";
 
 export const SUPER_AGENT_NAME = "Super Agent";
 export const SUPER_AGENT_ROLE =
@@ -20,6 +21,20 @@ export const SUPER_AGENT_ROLE =
 
 type AgentRow = typeof agents.$inferSelect;
 type MemoryRow = typeof agentMemories.$inferSelect;
+type AdoptionRunRow = typeof adoptionRuns.$inferSelect;
+
+export const toAdoptionRunRecord = (r: AdoptionRunRow): AdoptionRunRecord => ({
+  id: r.id,
+  startedAt: r.startedAt,
+  finishedAt: r.finishedAt,
+  trigger: r.trigger,
+  status: r.status,
+  repoFullName: r.repoFullName,
+  errorMessage: r.errorMessage,
+  durationMs: r.durationMs,
+  provider: r.provider,
+  triggeredBy: r.triggeredBy,
+});
 
 export const toAgentNode = (r: AgentRow): AgentNode => ({
   id: r.id,
@@ -40,6 +55,7 @@ export const toMemoryItem = (r: MemoryRow): MemoryItem => ({
   content: r.content,
   importance: r.importance,
   source: r.source,
+  compactedFrom: r.compactedFrom ?? null,
   createdAt: r.createdAt,
 });
 
@@ -130,6 +146,7 @@ export function createDbStore(db: Db, maxTotalAgents = DEFAULT_LIMITS.maxTotalAg
         content: memory.content,
         importance: memory.importance,
         source: memory.source,
+        compactedFrom: memory.compactedFrom ?? null,
       });
     },
 
@@ -186,6 +203,49 @@ export function createDbStore(db: Db, maxTotalAgents = DEFAULT_LIMITS.maxTotalAg
           adoptedByAgentId: input.adoptedByAgentId,
         })
         .onConflictDoNothing({ target: adoptedRepos.fullName });
+    },
+
+    async recordAdoptionRun(input) {
+      const values = {
+        ...(input.id ? { id: input.id } : {}),
+        startedAt: input.startedAt,
+        finishedAt: input.finishedAt,
+        trigger: input.trigger,
+        status: input.status,
+        repoFullName: input.repoFullName,
+        errorMessage: input.errorMessage,
+        durationMs: input.durationMs,
+        provider: input.provider,
+        triggeredBy: input.triggeredBy,
+      };
+      const [row] = input.id
+        ? await db
+            .insert(adoptionRuns)
+            .values(values)
+            .onConflictDoUpdate({
+              target: adoptionRuns.id,
+              set: {
+                finishedAt: input.finishedAt,
+                status: input.status,
+                repoFullName: input.repoFullName,
+                errorMessage: input.errorMessage,
+                durationMs: input.durationMs,
+                provider: input.provider,
+              },
+            })
+            .returning()
+        : await db.insert(adoptionRuns).values(values).returning();
+      return toAdoptionRunRecord(row);
+    },
+
+    async listAdoptionRuns(limit = 10) {
+      const safeLimit = Math.min(Math.max(Math.floor(limit) || 10, 1), 100);
+      const rows = await db
+        .select()
+        .from(adoptionRuns)
+        .orderBy(desc(adoptionRuns.startedAt), desc(adoptionRuns.id))
+        .limit(safeLimit);
+      return rows.map(toAdoptionRunRecord);
     },
   };
 }
