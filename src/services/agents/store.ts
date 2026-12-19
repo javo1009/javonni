@@ -1,6 +1,7 @@
 import { asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import {
   adoptedRepos,
+  agentEvents,
   agentMemories,
   agentMessages,
   agentProviderState,
@@ -8,6 +9,9 @@ import {
 } from "@/db/schema";
 import type { AgentNode, MemoryItem, ProviderId, ProviderState } from "@/domain/agents/types";
 import type { Db } from "@/services/types";
+import { canSpawn } from "@/domain/agents/gamification";
+import { DEFAULT_LIMITS } from "@/domain/agents/types";
+import { addProgress, createWorldRecorder, inheritLessons, lockWorld } from "./world-store";
 import type { AgentStore } from "./store-types";
 
 export const SUPER_AGENT_NAME = "Super Agent";
@@ -40,7 +44,7 @@ export const toMemoryItem = (r: MemoryRow): MemoryItem => ({
 });
 
 /** Drizzle implementation of the agent runtime's persistence boundary. */
-export function createDbStore(db: Db): AgentStore {
+export function createDbStore(db: Db, maxTotalAgents = DEFAULT_LIMITS.maxTotalAgents): AgentStore {
   // The root is the only row with a null parent (agents_single_root_uq).
   const findRoot = async (): Promise<AgentNode | null> => {
     const [row] = await db.select().from(agents).where(isNull(agents.parentId));
@@ -48,6 +52,10 @@ export function createDbStore(db: Db): AgentStore {
   };
 
   return {
+    world: createWorldRecorder(db),
+    async incrementProgress(agentId, amount) {
+      await db.transaction((tx) => addProgress(tx, agentId, amount));
+    },
     async ensureSuperAgent() {
       const existing = await findRoot();
       if (existing) return existing;
@@ -83,17 +91,19 @@ export function createDbStore(db: Db): AgentStore {
     },
 
     async createAgent(input) {
-      const [row] = await db
-        .insert(agents)
-        .values({
-          parentId: input.parentId,
-          name: input.name,
-          role: input.role,
-          preferredProvider: input.preferredProvider,
-          depth: input.depth,
-        })
-        .returning();
-      return toAgentNode(row);
+      return db.transaction(async (tx) => {
+        await lockWorld(tx);
+        // Other turns may have filled the final slot since the model started.
+        const roster = (await tx.select().from(agents).where(eq(agents.status, "active"))).map(toAgentNode);
+        const parent = roster.find((a) => a.id === input.parentId);
+        if (!parent || parent.depth + 1 !== input.depth) throw new Error("Invalid parent for this agent.");
+        const decision = canSpawn(parent, roster, { ...DEFAULT_LIMITS, maxTotalAgents });
+        if (!decision.ok) throw new Error(decision.reason);
+        const [row] = await tx.insert(agents).values(input).returning();
+        await inheritLessons(tx, row.id);
+        await tx.insert(agentEvents).values({ agentId: row.id, kind: "spawned" });
+        return toAgentNode(row);
+      });
     },
 
     async setProgress(agentId, progress) {
@@ -125,6 +135,7 @@ export function createDbStore(db: Db): AgentStore {
 
     async logMessage(msg) {
       await db.insert(agentMessages).values({
+        taskId: msg.taskId,
         fromAgentId: msg.fromAgentId,
         toAgentId: msg.toAgentId,
         content: msg.content,

@@ -27,6 +27,8 @@ export const SpawnSchema = z.object({
 
 export const AgentReplySchema = z.object({
   reply: z.string().trim().min(1).max(8000),
+  // A wrong, missing or malformed quiz answer only affects the retry queue.
+  academyAnswer: z.enum(["A", "B"]).optional().catch(undefined),
   delegate: z.array(DelegateSchema).max(6).default([]),
   spawn: z.array(SpawnSchema).max(3).default([]),
   memory: z.array(MemoryWriteSchema).max(5).default([]),
@@ -41,6 +43,11 @@ export type MemoryWrite = z.infer<typeof MemoryWriteSchema>;
  * (no delegation) so a model that ignores the format never breaks a turn.
  */
 export function parseAgentReply(text: string): AgentReply {
+  return readAgentReply(text).reply;
+}
+
+/** Keep the fallback visible to the runtime without changing the public reply shape. */
+export function readAgentReply(text: string): { reply: AgentReply; structured: boolean } {
   const candidates: string[] = [];
   const trimmed = text.trim();
   candidates.push(trimmed);
@@ -53,15 +60,18 @@ export function parseAgentReply(text: string): AgentReply {
   for (const c of candidates) {
     try {
       const parsed = AgentReplySchema.safeParse(JSON.parse(c));
-      if (parsed.success) return parsed.data;
+      if (parsed.success) return { reply: parsed.data, structured: true };
     } catch {
       // try the next candidate
     }
   }
   return {
-    reply: trimmed.slice(0, 8000) || "(no answer)",
-    delegate: [],
-    spawn: [],
-    memory: [],
+    structured: false,
+    reply: {
+      reply: trimmed.slice(0, 8000) || "(no answer)",
+      delegate: [],
+      spawn: [],
+      memory: [],
+    },
   };
 }

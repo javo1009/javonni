@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { AdoptedRepos } from "@/components/agents/adopted-repos";
 import { AgentTree } from "@/components/agents/agent-tree";
-import { ChatPanel, type ChatLine } from "@/components/agents/chat-panel";
+import { Blocks } from "lucide-react";
+import { AgentConversation } from "@/components/agents/world-conversation";
 import { MemoryList } from "@/components/agents/memory-list";
 import { ProviderStatus } from "@/components/agents/provider-status";
-import { PageHeader } from "@/components/ui";
-import { formatDateTime } from "@/lib/format";
+import { ButtonLink, PageHeader } from "@/components/ui";
 import { adminContext } from "@/server/context";
 import {
   createRuntimeDeps,
@@ -32,29 +32,21 @@ export default async function AgentsPage({
     ? await getAgentMemories(db, actor, selected.id)
     : [];
 
-  // Stored newest first; show oldest first like a chat. Only the talk between you and the Super Agent.
-  const history: ChatLine[] = overview.recentMessages
-    .filter((m) => m.fromName === null || m.toName === null)
-    .toReversed()
-    .map((m) => ({
-      id: m.id,
-      fromYou: m.fromName === null,
-      name: m.fromName ?? "You",
-      content: m.content,
-      time: formatDateTime(new Date(m.createdAt), user.timezone),
-      provider: m.provider,
-    }));
-
   return (
     <>
       <PageHeader
         eyebrow="Admin"
         title="Agents"
+        actions={
+          <ButtonLink href="/admin/agents/world">
+            <Blocks aria-hidden size={18} /> Agent World
+          </ButtonLink>
+        }
         description="A Super Agent you talk to, and the specialist sub-agents it creates and manages. They level up as they work, remember what they learn, and switch AI provider on their own when one runs out of credit."
       />
       <div className="grid items-start gap-6 pb-12 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="min-w-0 space-y-6">
-          <ChatPanel history={history} />
+          <AgentConversation messages={overview.recentMessages} timeZone={user.timezone} />
           <MemoryList
             agentName={selected?.name ?? null}
             memories={memories}

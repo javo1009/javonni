@@ -45,5 +45,6 @@ export async function sendToSuperAgent(input: {
   }
   // The message and any provider cooldowns are stored even when the turn failed.
   revalidatePath("/admin/agents");
+  revalidatePath("/admin/agents/world");
   return r;
 }

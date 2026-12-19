@@ -1,3 +1,4 @@
+import type { WorldKind } from "@/domain/agents/world";
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
@@ -11,6 +12,7 @@ import {
   pgTable,
   primaryKey,
   real,
+  serial,
   text,
   timestamp,
   uniqueIndex,
@@ -407,7 +409,7 @@ export const agents = pgTable(
   (t) => [
     index("agents_parent_idx").on(t.parentId),
     // Names are unique among siblings so delegation by name is unambiguous.
-    uniqueIndex("agents_sibling_name_uq").on(t.parentId, t.name),
+    uniqueIndex("agents_active_sibling_name_uq").on(t.parentId, t.name).where(sql`${t.status} = 'active'`),
     // NULL parents never collide in a unique index, so enforce "exactly one root" explicitly.
     uniqueIndex("agents_single_root_uq").on(t.depth).where(sql`${t.parentId} is null`),
   ],
@@ -416,6 +418,7 @@ export const agents = pgTable(
 export const agentMemories = pgTable(
   "agent_memories",
   {
+    lessonId: uuid("lesson_id").references((): AnyPgColumn => sharedLessons.id),
     id: id(),
     agentId: uuid("agent_id")
       .notNull()
@@ -426,12 +429,13 @@ export const agentMemories = pgTable(
     source: text("source").notNull().default("chat"),
     createdAt: createdAt(),
   },
-  (t) => [index("agent_memories_agent_idx").on(t.agentId, t.createdAt)],
+  (t) => [index("agent_memories_agent_idx").on(t.agentId, t.createdAt), uniqueIndex("agent_memories_lesson_uq").on(t.agentId, t.lessonId)],
 );
 
 export const agentMessages = pgTable(
   "agent_messages",
   {
+    taskId: uuid("task_id").unique(),
     id: id(),
     /** Null = the human user. */
     fromAgentId: uuid("from_agent_id").references(() => agents.id, { onDelete: "cascade" }),
@@ -465,3 +469,65 @@ export const adoptedRepos = pgTable(
   },
   (t) => [uniqueIndex("adopted_repos_full_name_uq").on(t.fullName)],
 );
+
+// Agent World. Only the original message table holds replies. Events carry identifiers only.
+export const agentTurns = pgTable("agent_turns", {
+  id: id(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
+export const agentEvents = pgTable("agent_events", {
+  id: serial("id").primaryKey(),
+  // Leases expire independently of the activity history.
+  turnId: uuid("turn_id"),
+  taskId: uuid("task_id"),
+  agentId: uuid("agent_id").notNull().references(() => agents.id),
+  targetId: uuid("target_id").references(() => agents.id),
+  kind: text("kind").$type<WorldKind>().notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  index("agent_events_kind_time_idx").on(t.kind, t.createdAt),
+  index("agent_events_agent_idx").on(t.agentId, t.id),
+  index("agent_events_turn_idx").on(t.turnId),
+  index("agent_events_task_idx").on(t.taskId, t.id),
+  uniqueIndex("agent_events_completed_uq").on(t.taskId).where(sql`${t.kind} = 'completed'`),
+]);
+
+export const sharedLessons = pgTable("shared_lessons", {
+  answer: text("answer"),
+  id: id(),
+  content: text("content").notNull().unique(),
+  question: text("question").notNull(),
+  createdAt: createdAt(),
+});
+
+export const agentErrors = pgTable("agent_errors", {
+  id: id(),
+  taskId: uuid("task_id").notNull().unique(),
+  agentId: uuid("agent_id").notNull().references(() => agents.id),
+  kind: text("kind").notNull(),
+  lessonId: uuid("lesson_id").notNull().references(() => sharedLessons.id),
+  confirmedBy: uuid("confirmed_by").references(() => users.id),
+  createdAt: createdAt(),
+});
+
+export const academyAttempts = pgTable("academy_attempts", {
+  id: id(),
+  taskId: uuid("task_id").notNull().unique(),
+  agentId: uuid("agent_id").notNull().references(() => agents.id),
+  lessonId: uuid("lesson_id").notNull().references(() => sharedLessons.id),
+  passed: boolean("passed").notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("academy_pass_once").on(t.agentId, t.lessonId).where(sql`${t.passed}`),
+  index("academy_queue_idx").on(t.agentId, t.lessonId, t.createdAt),
+]);
+
+export const dailyReviews = pgTable("daily_reviews", {
+  day: date("day").primaryKey(),
+  retiredId: uuid("retired_id").references(() => agents.id),
+  successorId: uuid("successor_id").references(() => agents.id),
+  errors: integer("errors").notNull().default(0),
+  tasks: integer("tasks").notNull().default(0),
+  createdAt: createdAt(),
+});

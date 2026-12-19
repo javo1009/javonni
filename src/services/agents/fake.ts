@@ -18,7 +18,7 @@ export type FakeProvider = LlmProvider & {
   failWith: ProviderHttpError | undefined;
 };
 
-// Matches `FAKE_DELEGATE:<childName>` anywhere in the system prompt (name without spaces).
+// Script fixtures can set this in an agent role. Ignore markers inside memory and quizzes.
 const DELEGATE_MARKER = /FAKE_DELEGATE:(\S+)/;
 
 /**
@@ -29,9 +29,13 @@ const DELEGATE_MARKER = /FAKE_DELEGATE:(\S+)/;
 export function defaultFakeScript(req: LlmRequest): string {
   const lastUser = [...req.messages].reverse().find((m) => m.role === "user")?.content ?? "";
   const echo = lastUser.replace(/\s+/g, " ").trim().slice(0, 300);
-  const delegateTo = DELEGATE_MARKER.exec(req.system)?.[1]?.trim();
+  const delegateTo = DELEGATE_MARKER.exec(req.system.split("<memory>", 1)[0])?.[1]?.trim();
   const isSynthesis = lastUser.includes("<child_report");
-  const reports = [...lastUser.matchAll(/<child_report[^>]*>\n?([\s\S]*?)\n?<\/child_report>/g)].map((m) =>
+  // Let an admin try a real, bounded delegation in the offline demo.
+  const recruit = req.tier === "strong" && !isSynthesis
+    ? /^\/spawn +([\p{L}][\p{L}\p{N} -]{0,59})$/u.exec(lastUser.trim())?.[1]
+    : undefined;
+  const reports = [...lastUser.matchAll(/<child_report name="[^"]*">\n?([\s\S]*?)\n?<\/child_report>/g)].map((m) =>
     m[1].replace(/\s+/g, " ").trim().slice(0, 300),
   );
   return JSON.stringify({
@@ -40,7 +44,10 @@ export function defaultFakeScript(req: LlmRequest): string {
       delegateTo && !isSynthesis
         ? [{ to: delegateTo, task: `Please help with: ${echo || "the request"}` }]
         : [],
-    spawn: [],
+    spawn: recruit
+      ? [{ name: recruit, role: `Demo specialist in the ${recruit} role.`, task: `Report for duty as ${recruit}.` }]
+      : [],
+    academyAnswer: req.system.includes("Academy check.") ? "A" : undefined,
     memory: [{ kind: "episode", content: `Handled: ${echo || "(empty)"}`.slice(0, 400), importance: 2 }],
   });
 }

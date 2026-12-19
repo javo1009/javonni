@@ -15,6 +15,7 @@
     "db:seed": "tsx --env-file-if-exists=.env.local scripts/seed.ts",
     "user:create": "tsx --env-file-if-exists=.env.local scripts/create-user.ts",
     "agents:weekly": "tsx --env-file-if-exists=.env.local scripts/weekly-trending.ts",
+    "agents:daily": "tsx --env-file-if-exists=.env.local scripts/daily.ts",
     "agents:doctor": "tsx --env-file-if-exists=.env.local scripts/agents-doctor.ts",
     "test:e2e": "playwright test",
     "vercel-build": "tsx scripts/deploy-setup.ts && next build"

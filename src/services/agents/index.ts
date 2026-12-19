@@ -53,7 +53,8 @@ function positiveInt(raw: string | undefined): number | null {
 
 /** Wire the DB store, the providers selected by `env`, and the failover router. */
 export function createRuntimeDeps(db: Db, env: Env = process.env): RuntimeDeps {
-  const store = createDbStore(db);
+  const maxTotal = positiveInt(env.AGENTS_MAX_TOTAL);
+  const store = createDbStore(db, maxTotal ?? undefined);
   const providers = createProviders(env);
   const router = createRouter({
     providers,
@@ -61,7 +62,6 @@ export function createRuntimeDeps(db: Db, env: Env = process.env): RuntimeDeps {
     order: failover.parseProviderOrder(env.AGENTS_PROVIDER_ORDER),
   });
   const limits: Partial<TurnLimits> = {};
-  const maxTotal = positiveInt(env.AGENTS_MAX_TOTAL);
   if (maxTotal !== null) limits.maxTotalAgents = maxTotal;
   limits.deadlineMs =
     positiveInt(env.AGENTS_DEADLINE_MS) ??

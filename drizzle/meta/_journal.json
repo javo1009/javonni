@@ -36,6 +36,20 @@
       "when": 1797616015757,
       "tag": "0004_remove_deepseek",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797676810375,
+      "tag": "0005_agent_world",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797677048707,
+      "tag": "0006_scope_activity_to_turns",
+      "breakpoints": true
     }
   ]
 }

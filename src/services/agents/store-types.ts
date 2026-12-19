@@ -7,12 +7,14 @@ import type {
   ProviderId,
   ProviderState,
 } from "@/domain/agents/types";
+import type { WorldRecorder } from "./world-store";
 
 // Persistence boundary for the agent runtime. The runtime and router only talk to
 // these interfaces, so they are unit-testable with an in-memory store and the real
 // implementation (store.ts, drizzle) is swapped in by the service layer.
 
 export interface AgentStore {
+  world?: WorldRecorder;
   /** The single root agent. Creates it (level 1, preferred provider anthropic) if missing. */
   ensureSuperAgent(): Promise<AgentNode>;
   getAgent(id: string): Promise<AgentNode | null>;
@@ -27,6 +29,8 @@ export interface AgentStore {
   }): Promise<AgentNode>;
   /** Persist new xp/level (computed by domain/gamification). */
   setProgress(agentId: string, progress: { xp: number; level: number }): Promise<void>;
+  /** Atomic XP awards for stores supporting overlapping turns and academy results. */
+  incrementProgress?(agentId: string, amount: number): Promise<void>;
 
   listMemories(agentId: string, limit?: number): Promise<MemoryItem[]>;
   addMemory(
@@ -35,6 +39,7 @@ export interface AgentStore {
   ): Promise<void>;
 
   logMessage(msg: {
+    taskId?: string;
     fromAgentId: string | null; // null = the human user
     toAgentId: string | null; // null = the human user
     content: string;
