@@ -104,6 +104,8 @@ test("the admin workspace is dedicated to agents and administrator access", asyn
   await expect(page.getByRole("heading", { level: 1, name: "Administrators" })).toBeVisible();
   await expect(page.locator("body")).not.toContainText(/\b(teacher|student|CFA)\b/i, { useInnerText: true });
   for (const path of ["curriculum", "coverage", "coverage/export", "coverage/template"]) {
-    expect((await page.request.get(`/admin/${path}`)).status()).toBe(404);
+    // Use the signed-in browser so Secure cookies apply on loopback in production builds.
+    const status = await page.evaluate(async (url) => (await fetch(url)).status, `/admin/${path}`);
+    expect(status).toBe(404);
   }
 });
