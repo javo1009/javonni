@@ -12,6 +12,7 @@ The administrator landing page at `/admin` is now Agent World. Its deep link is 
 
 Apply migrations through 0009 before startup. See [Agent World in the README](../../README.md#agent-world) for the daily review schedule, shared lessons and offline delegation demo. The authenticated world endpoint uses per-turn leases and task events. A daily review archives an agent and transfers its active team in one transaction. Never hard-delete an agent to implement retirement.
 
+- **Autonomous research** uses a separate local process, `npm run agents:worker`. See [worker setup and limits](../../README.md#autonomous-research). The queue is independent of browser sessions. Live jobs use a signed-in Codex CLI. Research errors only affect retirement simulations.
 - **One Super Agent** is the only thing the admin talks to. It can spawn and delegate to sub-agents. Messages only travel
   parent to child and back; siblings never talk, and only the root talks to the user.
 - **Providers: Claude and OpenAI**, reached through the vendors' own CLIs that the owner logged in to

@@ -125,6 +125,18 @@ Run `npm run db:migrate` before starting the upgraded app. Open `/admin` or `/ad
 
 To preview overdue days run `npm run agents:daily -- --dry-run`. To process them immediately run `npm run agents:daily`. Both commands use the project database. A persistent self-hosted server runs this automatically. To use an external scheduler instead, set `AGENTS_DAILY_ENABLED=0` and schedule the CLI at 19:00 UTC each day. Vercel skips the in-process timer and requires an external scheduler. Repeated execution is safe.
 
+### Autonomous research
+
+Run `npm run db:migrate` and start the web app. Start **one separate worker** in a second terminal on the local machine with the same `DATABASE_URL`. For live research, sign in using ChatGPT with `codex login` and run `AGENTS_FAKE_PROVIDER=0 npm run agents:worker`. Leave it running while the browser is closed. For a demo on a separate database run `AGENTS_FAKE_PROVIDER=1 npm run agents:worker`. Use `-- --once` to poll just once. Demo reports illustrate the workflow and do not evaluate the evidence.
+
+1. In **Tasks**, create a brief with acceptance criteria and pasted text or a public GitHub `owner/repo`. Saving to backlog allows prioritization before work starts. Queueing authorizes the worker to send the brief, relevant memories, notes and sources to Codex. Exclude secrets and personal information. GitHub requests are public, bounded README downloads. They still require network access in demo mode.
+2. **Office** shows the team at work. The Super Agent coordinates research, feasibility and evidence review, reusing available staff when slots are full. **Reports** shows findings, exact quotes, source snapshots and review history. Check whether each quote actually supports the claim. In **Tasks**, approve the report or request changes with feedback. Revisions reuse the existing report and sources.
+3. **Resources** shows the worker heartbeat, provider mode, attempts and reported or estimated tokens. High priority goes first, then oldest. The first pass normally uses four calls and each revision uses one. Six calls per assignment include retries and failed calls. The shared allowance resets at midnight in Asia/Tashkent after 30 calls. A cancellation stops further calls and publication. A call already in flight can still count.
+4. Missing login pauses the queue. After a rejected session, sign in again and restart the worker. On interruption, a replacement worker can reclaim unfinished work after the 45-second lease expires. Saved specialist replies are reused in the same provider mode. Reports and approval decisions remain in PostgreSQL. Failed assignments can be retried while calls remain.
+5. **Performance** shows completion, timing, errors, Academy progress and simulated daily retirement for research. Corrections still teach shared lessons. Research errors never trigger an actual retirement. Existing daily chat reviews continue separately.
+
+To check the browser-close flow, use a fresh demo database, the web server in demo mode and no continuous worker. Run `E2E_RESEARCH=1 AGENTS_FAKE_PROVIDER=1 npm run test:e2e -- e2e/research.spec.ts`. The test starts a single worker poll against that database.
+
 ### Setup: log in, no API keys
 
 The app does not need API keys. It launches the vendors' own command-line tools, which keep their own login. Because those tools are installed and logged in on one computer, **the app must run on that computer** (your own PC or a server you control). It does not work on Vercel or other serverless hosting: there is no CLI and no login there. Run the app (`npm run build && npm start`, or `npm run dev`) as the same OS user that logs in below.
