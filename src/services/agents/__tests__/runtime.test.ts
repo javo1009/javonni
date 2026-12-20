@@ -604,3 +604,45 @@ describe("Agent World runtime", () => {
     expect(provider.calls).toBe(3);
   });
 });
+
+describe("streaming callback", () => {
+  it("emits agent_started, delegated, child agent_started, and reply in order when onEvent is provided", async () => {
+    const store = createMemoryStore();
+    await rootWithChildren(store, ["Alpha"]);
+    const { router } = scriptedRouter((agent, req) => {
+      if (agent === "Super Agent") {
+        return isSynthesis(req) ? reply("Synthesized") : delegateTo("Alpha");
+      }
+      return reply("Alpha report");
+    });
+    const events: string[] = [];
+    const res = await runTurn(deps(store, router), "do work", {
+      onEvent: (ev) => {
+        events.push(
+          ev.type === "delegated"
+            ? `delegated:${ev.fromAgent}->${ev.toAgent}`
+            : `${ev.type}:${ev.agentName}`,
+        );
+      },
+    });
+    expect(res.reply).toBe("Synthesized");
+    expect(events).toEqual([
+      "agent_started:Super Agent",
+      "delegated:Super Agent->Alpha",
+      "agent_started:Alpha",
+      "reply:Super Agent",
+    ]);
+  });
+
+  it("ignores errors thrown by onEvent so the turn still completes", async () => {
+    const store = createMemoryStore();
+    await store.ensureSuperAgent();
+    const { router } = scriptedRouter(() => reply("Still fine"));
+    const res = await runTurn(deps(store, router), "hi", {
+      onEvent: () => {
+        throw new Error("stream closed");
+      },
+    });
+    expect(res.reply).toBe("Still fine");
+  });
+});

@@ -1,9 +1,20 @@
 import { XP_EVENTS, awardXp, canSpawn } from "@/domain/agents/gamification";
 import { findChildByName } from "@/domain/agents/hierarchy";
-import { buildSearchUrl, parseSearchResponse, pickRepo, type TrendingRepo } from "@/domain/agents/trending";
 import { isPublicRepo } from "@/domain/agents/research";
-import { DEFAULT_LIMITS, type AgentNode } from "@/domain/agents/types";
+import {
+  buildSearchUrl,
+  evaluateReadmePolicy,
+  parseSearchResponse,
+  parseSelectionPolicyFromEnv,
+  pickRepo,
+  type CandidateDecision,
+  type RejectedCandidate,
+  type SelectionPolicy,
+  type TrendingRepo,
+} from "@/domain/agents/trending";
+import { DEFAULT_LIMITS, type AgentNode, type ProviderId } from "@/domain/agents/types";
 import { runAgentTask, type RuntimeDeps } from "./runtime";
+import type { AdoptionRunStatus, AdoptionTrigger } from "./store-types";
 
 // Weekly "adopt a trending repo" job: find the most-starred new GitHub repo we have
 // not studied yet, let the Research Scout agent read its README and keep lessons.
@@ -17,8 +28,10 @@ export const SCOUT_NAME = "Research Scout";
 export const SCOUT_ROLE = "Studies trending open-source repos and keeps lessons.";
 export const README_CHAR_CAP = 12_000;
 export const SUMMARY_CHAR_CAP = 1500;
+export const ERROR_MESSAGE_CAP = 500;
 const MEMORY_CHAR_CAP = 1000;
 const SEARCH_PER_PAGE = 30;
+const MAX_README_ATTEMPTS = 5;
 const GITHUB_API = "https://api.github.com";
 const FETCH_TIMEOUT_MS = 15_000;
 
@@ -28,6 +41,10 @@ export type AdoptionResult = {
   status: AdoptionStatus;
   repo?: TrendingRepo;
   summary?: string;
+  candidates?: CandidateDecision[];
+  rejected?: RejectedCandidate[];
+  provider?: ProviderId | null;
+  runId?: string;
 };
 
 export type AdoptionOptions = {
@@ -35,6 +52,13 @@ export type AdoptionOptions = {
   fetchImpl?: typeof fetch;
   now?: Date;
   githubToken?: string;
+  policy?: Partial<SelectionPolicy>;
+  env?: Record<string, string | undefined>;
+  warn?: (msg: string) => void;
+  trigger?: AdoptionTrigger;
+  triggeredBy?: string | null;
+  /** Pre-created "running" row id (used by runManualAdoption for concurrency locking). */
+  runId?: string;
 };
 
 /** Remove the token (and anything that looks like a GitHub/Bearer token) from a message. */
@@ -130,10 +154,11 @@ async function searchTrending(
   fetchImpl: typeof fetch,
   now: Date,
   token: string | undefined,
+  policy: SelectionPolicy,
 ): Promise<TrendingRepo[]> {
   const res = await githubGet(
     fetchImpl,
-    buildSearchUrl(now, SEARCH_PER_PAGE),
+    buildSearchUrl(now, SEARCH_PER_PAGE, policy),
     "application/vnd.github+json",
     token,
     "searching trending repositories",
@@ -244,36 +269,156 @@ function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
 }
 
-async function run(deps: RuntimeDeps, opts: AdoptionOptions): Promise<AdoptionResult> {
+function resolveEffectivePolicy(opts: AdoptionOptions): SelectionPolicy {
+  const base = parseSelectionPolicyFromEnv(opts.env ?? process.env, opts.warn);
+  return { ...base, ...opts.policy };
+}
+
+/** Human-readable report for `--dry-run` CLI output. */
+export function formatDryRunReport(result: AdoptionResult): string {
+  const lines: string[] = [];
+  const decisions = result.candidates ?? [];
+  if (decisions.length > 0) {
+    lines.push("Candidates evaluated (ranked by stars):");
+    for (const d of decisions) {
+      const tag =
+        d.outcome === "rejected"
+          ? `REJECTED (${d.reason})`
+          : d.outcome === "chosen"
+            ? "CHOSEN"
+            : "eligible";
+      lines.push(`  - ${d.repo.fullName} (${d.repo.stars} stars): ${tag}`);
+    }
+  }
+  switch (result.status) {
+    case "dry-run":
+      lines.push(
+        `[dry-run] Would adopt ${result.repo?.fullName} (${result.repo?.stars} stars): ${result.repo?.url}`,
+      );
+      break;
+    case "already-adopted":
+      lines.push("[dry-run] All eligible trending repositories are already adopted. Nothing to do.");
+      break;
+    case "none-found":
+      lines.push("[dry-run] No eligible trending repositories found this week.");
+      break;
+    case "adopted":
+      lines.push(`Adopted ${result.repo?.fullName} (${result.repo?.stars} stars): ${result.repo?.url}`);
+      break;
+  }
+  return lines.join("\n");
+}
+
+type RunContext = {
+  attemptedRepo: string | null;
+  provider: ProviderId | null;
+};
+
+async function run(
+  deps: RuntimeDeps,
+  opts: AdoptionOptions,
+  policy: SelectionPolicy,
+  runCtx: RunContext,
+): Promise<{ result: AdoptionResult; historyStatus: AdoptionRunStatus; historyError: string | null }> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const now = opts.now ?? deps.now?.() ?? new Date();
   const token = opts.githubToken?.trim() || undefined;
   const { store } = deps;
 
-  const candidates = await searchTrending(fetchImpl, now, token);
-  if (candidates.length === 0) return { status: "none-found" };
+  const rawCandidates = await searchTrending(fetchImpl, now, token, policy);
+  if (rawCandidates.length === 0) {
+    return {
+      result: { status: "none-found", candidates: [], rejected: [] },
+      historyStatus: opts.dryRun ? "dry-run" : "none-found",
+      historyError: null,
+    };
+  }
 
-  // Only look up the repos we might pick, best first, instead of loading everything.
+  // Filter by policy first so we only check adopted_repos for policy-eligible candidates.
+  const preCheck = pickRepo(rawCandidates, new Set(), policy);
   const adopted = new Set<string>();
-  let repo: TrendingRepo | null = null;
-  for (const candidate of [...candidates].sort((a, b) => b.stars - a.stars)) {
+  for (const candidate of preCheck.eligible) {
     if (await store.hasAdoptedRepo(candidate.fullName)) {
       adopted.add(candidate.fullName.toLowerCase());
+    }
+  }
+
+  const selection = pickRepo(rawCandidates, adopted, policy);
+  const allRejected = [...selection.rejected];
+  const decisions = [...selection.decisions];
+
+  if (!selection.chosen) {
+    const status: AdoptionStatus = allRejected.some((r) => r.code === "already-adopted")
+      ? "already-adopted"
+      : "none-found";
+    return {
+      result: { status, candidates: decisions, rejected: allRejected },
+      historyStatus: opts.dryRun ? "dry-run" : status,
+      historyError: null,
+    };
+  }
+
+  // Dry run stops here: no README fetch, no LLM call, no adopted_repos write.
+  if (opts.dryRun) {
+    return {
+      result: {
+        status: "dry-run",
+        repo: selection.chosen,
+        candidates: decisions,
+        rejected: allRejected,
+      },
+      historyStatus: "dry-run",
+      historyError: null,
+    };
+  }
+
+  let repo: TrendingRepo | null = null;
+  let readme = "";
+  let lastReadmeRejectReason: string | null = null;
+
+  for (const candidate of selection.eligible.slice(0, MAX_README_ATTEMPTS)) {
+    runCtx.attemptedRepo = candidate.fullName;
+    const fetched = await fetchReadme(fetchImpl, candidate.fullName, token);
+    const readmeCheck = evaluateReadmePolicy(fetched, policy);
+    if (!readmeCheck.ok) {
+      lastReadmeRejectReason = `${candidate.fullName}: ${readmeCheck.reason}`;
+      allRejected.push({ repo: candidate, code: readmeCheck.code, reason: readmeCheck.reason });
+      const idx = decisions.findIndex((d) => d.repo.fullName === candidate.fullName);
+      if (idx !== -1) {
+        decisions[idx] = {
+          repo: candidate,
+          outcome: "rejected",
+          code: readmeCheck.code,
+          reason: readmeCheck.reason,
+        };
+      }
+      runCtx.attemptedRepo = null;
       continue;
     }
-    repo = pickRepo([candidate], adopted);
-    if (repo) break;
+    const chosenIdx = decisions.findIndex((d) => d.repo.fullName === candidate.fullName);
+    if (chosenIdx !== -1) decisions[chosenIdx] = { repo: candidate, outcome: "chosen" };
+    repo = candidate;
+    readme = fetched;
+    break;
   }
-  if (!repo) return { status: "already-adopted" };
 
-  // Dry run stops here: no README fetch, no LLM call, no writes.
-  if (opts.dryRun) return { status: "dry-run", repo };
+  if (!repo) {
+    return {
+      result: { status: "none-found", candidates: decisions, rejected: allRejected },
+      historyStatus: "none-found",
+      historyError: lastReadmeRejectReason ? clip(lastReadmeRejectReason, ERROR_MESSAGE_CAP) : null,
+    };
+  }
 
-  const readme = await fetchReadme(fetchImpl, repo.fullName, token);
+  runCtx.attemptedRepo = repo.fullName;
   const scout = await ensureScout(deps);
-  const { reply } = await runAgentTask(deps, scout.id, buildScoutPrompt(repo, readme), {
-    source: "weekly-trending",
-  });
+  const { reply, result: taskResult } = await runAgentTask(
+    deps,
+    scout.id,
+    buildScoutPrompt(repo, readme),
+    { source: "weekly-trending" },
+  );
+  runCtx.provider = [...taskResult.trace].reverse().find((t) => t.provider !== null)?.provider ?? null;
   const summary = clip(reply.trim() || "(no summary)", SUMMARY_CHAR_CAP);
 
   const header = `${repo.fullName} (${repo.stars} stars): `;
@@ -306,18 +451,74 @@ async function run(deps: RuntimeDeps, opts: AdoptionOptions): Promise<AdoptionRe
   const next = awardXp(fresh, XP_EVENTS.repoAdopted);
   await store.setProgress(scout.id, { xp: next.xp, level: next.level });
 
-  return { status: "adopted", repo, summary };
+  return {
+    result: {
+      status: "adopted",
+      repo,
+      summary,
+      candidates: decisions,
+      rejected: allRejected,
+      provider: runCtx.provider,
+    },
+    historyStatus: "adopted",
+    historyError: null,
+  };
 }
 
 export async function adoptTrendingRepo(
   deps: RuntimeDeps,
   opts: AdoptionOptions = {},
 ): Promise<AdoptionResult> {
+  const startedAt = opts.now ?? deps.now?.() ?? new Date();
+  const startWallMs = Date.now();
+  const trigger: AdoptionTrigger = opts.trigger ?? "cron";
+  const policy = resolveEffectivePolicy(opts);
+  const runCtx: RunContext = { attemptedRepo: null, provider: null };
+
+  const safelyRecord = async (
+    status: AdoptionRunStatus,
+    repoFullName: string | null,
+    errorMessage: string | null,
+  ): Promise<string | undefined> => {
+    const finishedAt = opts.now ?? deps.now?.() ?? new Date();
+    const clockDiff = finishedAt.getTime() - startedAt.getTime();
+    const durationMs = Math.max(0, clockDiff > 0 ? clockDiff : Date.now() - startWallMs);
+    const cleanErr = errorMessage
+      ? clip(redactSecrets(errorMessage, opts.githubToken), ERROR_MESSAGE_CAP)
+      : null;
+    try {
+      const saved = await deps.store.recordAdoptionRun({
+        id: opts.runId,
+        startedAt,
+        finishedAt,
+        trigger,
+        status,
+        repoFullName,
+        errorMessage: cleanErr,
+        durationMs,
+        provider: runCtx.provider,
+        triggeredBy: opts.triggeredBy ?? null,
+      });
+      return saved.id;
+    } catch {
+      // Failure to write run history must never hide the original result or error.
+      return opts.runId;
+    }
+  };
+
   try {
-    return await run(deps, opts);
+    const { result, historyStatus, historyError } = await run(deps, opts, policy, runCtx);
+    const runId = await safelyRecord(
+      historyStatus,
+      result.repo?.fullName ?? runCtx.attemptedRepo,
+      historyError,
+    );
+    return { ...result, ...(runId ? { runId } : {}) };
   } catch (e) {
-    if (!(e instanceof Error)) throw new Error(redactSecrets(String(e), opts.githubToken));
-    const clean = redactSecrets(e.message, opts.githubToken);
+    const rawMessage = e instanceof Error ? e.message : String(e);
+    const clean = redactSecrets(rawMessage, opts.githubToken);
+    await safelyRecord("failed", runCtx.attemptedRepo, clean);
+    if (!(e instanceof Error)) throw new Error(clean);
     if (clean === e.message) throw e;
     throw new Error(clean);
   }

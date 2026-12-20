@@ -4,6 +4,7 @@ import { XP_EVENTS, awardXp, canSpawn, slotsFor } from "@/domain/agents/gamifica
 import { assertCanMessage, childrenOf, findChildByName } from "@/domain/agents/hierarchy";
 import { formatMemoriesForPrompt, recall } from "@/domain/agents/memory";
 import { readAgentReply, type MemoryWrite } from "@/domain/agents/protocol";
+import type { RuntimeStreamEvent } from "@/domain/agents/stream";
 import {
   DEFAULT_LIMITS,
   type AgentNode,
@@ -20,6 +21,11 @@ export type RuntimeDeps = {
   router: LlmRouter;
   now?: () => Date;
   limits?: Partial<TurnLimits>;
+};
+
+export type RunTurnOptions = {
+  /** Optional live progress callback; absent by default so existing callers are unchanged. */
+  onEvent?: (event: RuntimeStreamEvent) => void;
 };
 
 // ---------------------------------------------------------------------------
@@ -47,6 +53,7 @@ type Ctx = {
   memorySource: string;
   /** Serializes "check canSpawn -> createAgent" so parallel children cannot overshoot limits. */
   spawnLock: Promise<unknown>;
+  onEvent?: (event: RuntimeStreamEvent) => void;
 };
 
 class LimitReachedError extends Error {
@@ -67,7 +74,20 @@ const MAX_REPORT_CHARS = 2000;
 const RECALL_LIMIT = 8;
 const MEMORY_FETCH = 50;
 
-async function newCtx(deps: RuntimeDeps, memorySource: string): Promise<{ ctx: Ctx; root: AgentNode }> {
+function emit(ctx: Ctx, event: RuntimeStreamEvent): void {
+  if (!ctx.onEvent) return;
+  try {
+    ctx.onEvent(event);
+  } catch {
+    // Listener failures (e.g. a closed stream) must never abort the turn or DB writes.
+  }
+}
+
+async function newCtx(
+  deps: RuntimeDeps,
+  memorySource: string,
+  onEvent?: (event: RuntimeStreamEvent) => void,
+): Promise<{ ctx: Ctx; root: AgentNode }> {
   const now = deps.now ?? (() => new Date());
   const root = await deps.store.ensureSuperAgent();
   const agents = await deps.store.listAgents();
@@ -87,6 +107,7 @@ async function newCtx(deps: RuntimeDeps, memorySource: string): Promise<{ ctx: C
     failovers: [],
     memorySource,
     spawnLock: Promise.resolve(),
+    onEvent,
   };
   return { ctx, root };
 }
@@ -214,7 +235,7 @@ type DirectedStep = {
 
 type AgentRun = { reply: string; usage: Usage; malformed?: boolean };
 type Task = { id: string; violation: "format" | "delegate" | null };
-type Job = { child: AgentNode; task: string };
+type Job = { child: AgentNode; task: string; spawned: boolean };
 type JobOutcome = { name: string; reply: string | null };
 
 async function callLlm(
@@ -229,6 +250,14 @@ async function callLlm(
   if (remaining <= 0) {
     ctx.partial = true;
     throw new DeadlineError();
+  }
+  if (!opts.alreadyReserved) {
+    emit(ctx, {
+      type: "agent_started",
+      agentName: agent.name,
+      depth: agent.depth,
+      role: oneLine(agent.role, 300),
+    });
   }
   const res = await withDeadline(ctx.router.complete(agent.preferredProvider, req), remaining);
   usage.input += res.inputTokens;
@@ -391,7 +420,7 @@ async function work(ctx: Ctx, agent: AgentNode, task: Task, input: string, step?
     const existing = findChildByName(ctx.agents, agent.id, s.name);
     if (existing) {
       note(ctx, agent.name, `reusing existing sub-agent ${existing.name}`);
-      jobs.push({ child: existing, task: s.task });
+      jobs.push({ child: existing, task: s.task, spawned: false });
       continue;
     }
     const created = await withSpawnLock(ctx, async () => {
@@ -417,7 +446,7 @@ async function work(ctx: Ctx, agent: AgentNode, task: Task, input: string, step?
         return null;
       }
     });
-    if (created) jobs.push({ child: created, task: s.task });
+    if (created) jobs.push({ child: created, task: s.task, spawned: true });
   }
 
   for (const d of reply.delegate) {
@@ -430,13 +459,23 @@ async function work(ctx: Ctx, agent: AgentNode, task: Task, input: string, step?
       continue;
     }
     note(ctx, agent.name, `delegated to ${child.name}`);
-    jobs.push({ child, task: d.task });
+    jobs.push({ child, task: d.task, spawned: false });
   }
 
   if (jobs.length === 0) {
     ctx.calls -= 1; // the reserved synthesis call is not needed
     grantXp(ctx, agent, XP_EVENTS.taskCompleted);
     return { reply: reply.reply, usage };
+  }
+
+  for (const job of jobs) {
+    emit(ctx, {
+      type: "delegated",
+      fromAgent: agent.name,
+      toAgent: job.child.name,
+      task: oneLine(job.task, 240),
+      spawned: job.spawned,
+    });
   }
 
   // Children run in parallel; one failing never fails its siblings or the parent.
@@ -566,8 +605,12 @@ export function runDirectedTurn(
 }
 
 /** A user message to the Super Agent. Propagates failure of the root call. */
-export async function runTurn(deps: RuntimeDeps, userMessage: string): Promise<ChatResult> {
-  return execute(deps, userMessage, "chat");
+export async function runTurn(
+  deps: RuntimeDeps,
+  userMessage: string,
+  opts: RunTurnOptions = {},
+): Promise<ChatResult> {
+  return execute(deps, userMessage, "chat", undefined, opts.onEvent);
 }
 
 /** A task from an agent's parent (or the system, for the root), e.g. weekly research. */
@@ -581,16 +624,28 @@ export async function runAgentTask(
   return { reply: result.reply, result };
 }
 
-function execute(deps: RuntimeDeps, task: string, source: string, agentId?: string): Promise<ChatResult> {
+function execute(
+  deps: RuntimeDeps,
+  task: string,
+  source: string,
+  agentId?: string,
+  onEvent?: (event: RuntimeStreamEvent) => void,
+): Promise<ChatResult> {
   // Daily succession must see the turn before we read the active hierarchy
   // and wait for the final writes, even for turns initiated outside the UI.
-  const run = () => executeTurn(deps, task, source, agentId);
+  const run = () => executeTurn(deps, task, source, agentId, onEvent);
   const world = deps.store.world;
   return world ? world.withTurn(deps.limits?.deadlineMs ?? DEFAULT_LIMITS.deadlineMs, run) : run();
 }
 
-async function executeTurn(deps: RuntimeDeps, task: string, source: string, agentId?: string): Promise<ChatResult> {
-  const { ctx, root } = await newCtx(deps, source);
+async function executeTurn(
+  deps: RuntimeDeps,
+  task: string,
+  source: string,
+  agentId?: string,
+  onEvent?: (event: RuntimeStreamEvent) => void,
+): Promise<ChatResult> {
+  const { ctx, root } = await newCtx(deps, source, onEvent);
   const agent = agentId === undefined ? root : ctx.agents.find((a) => a.id === agentId);
   if (!agent) throw new Error(`Agent ${agentId} not found or retired`);
   const parent = agent.parentId ? (ctx.agents.find((a) => a.id === agent.parentId) ?? null) : null;
@@ -598,5 +653,11 @@ async function executeTurn(deps: RuntimeDeps, task: string, source: string, agen
 
   const run = await runAgent(ctx, parent, agent, task);
   await persistProgress(ctx);
+  emit(ctx, {
+    type: "reply",
+    agentName: agent.name,
+    reply: run.reply,
+    provider: run.usage.provider,
+  });
   return toResult(ctx, run.reply);
 }

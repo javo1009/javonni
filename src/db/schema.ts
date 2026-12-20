@@ -428,6 +428,8 @@ export const agentMemories = pgTable(
     content: text("content").notNull(),
     importance: integer("importance").notNull().default(3),
     source: text("source").notNull().default("chat"),
+    /** Number of original memories merged into this one (null for non-compacted memories). */
+    compactedFrom: integer("compacted_from"),
     createdAt: createdAt(),
   },
   (t) => [index("agent_memories_agent_idx").on(t.agentId, t.createdAt), uniqueIndex("agent_memories_lesson_uq").on(t.agentId, t.lessonId)],
@@ -620,3 +622,30 @@ export const dailyReviews = pgTable("daily_reviews", {
   tasks: integer("tasks").notNull().default(0),
   createdAt: createdAt(),
 });
+
+export const adoptionRunTriggerEnum = pgEnum("adoption_run_trigger", ["cron", "manual"]);
+export const adoptionRunStatusEnum = pgEnum("adoption_run_status", [
+  "running",
+  "adopted",
+  "none-found",
+  "already-adopted",
+  "failed",
+  "dry-run",
+]);
+
+export const adoptionRuns = pgTable(
+  "adoption_runs",
+  {
+    id: id(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    trigger: adoptionRunTriggerEnum("trigger").notNull(),
+    status: adoptionRunStatusEnum("status").notNull(),
+    repoFullName: text("repo_full_name"),
+    errorMessage: text("error_message"),
+    durationMs: integer("duration_ms").notNull().default(0),
+    provider: agentProviderEnum("provider"),
+    triggeredBy: uuid("triggered_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("adoption_runs_started_idx").on(t.startedAt)],
+);

@@ -1,6 +1,6 @@
 # Ascent
 
-**Agent World** is the administrator workspace. Open `/admin` to see the live office and coordinate specialist agents. The original study administration panel is preserved on the [archive/cfa-admin branch](https://github.com/javo1009/javonni/tree/archive/cfa-admin). Student and teacher areas remain available with their own logins.
+**Agent World** is the administrator workspace. Open `/admin` to see the live office and coordinate specialist agents. The original study administration panel (overview, curriculum, question coverage and CSV import) now lives in its own repository, [javo1009/ascent-cfa-admin](https://github.com/javo1009/ascent-cfa-admin). Student and teacher areas remain available with their own logins.
 
 Ascent is a study tracker for CFA® Level I candidates and the teachers who prepare them. Students track all 102 modules of the 2027 curriculum, their study hours and mock exams against a plan, and see at a glance whether they are ahead or behind. Teachers see how every student is pacing and send **homework as files**: upload a worksheet, students download it, complete it and upload their work, and the teacher marks it and sends feedback back.
 
@@ -110,7 +110,8 @@ Admins can chat with a **Super Agent** at `/admin/agents`. It plans the work and
 - **Hierarchy.** One root (the Super Agent) with child agents in a tree. You talk only to the root; agents talk only to their direct parent or child, never to siblings. Delegation answers come back to the parent for one synthesis step.
 - **Providers and failover.** Two providers, **Anthropic (Claude)** and **OpenAI (Codex)**. Each agent prefers one. If it hits a usage limit, is over a spend cap, is not logged in, overloaded or down, the router tries the next provider (order: `AGENTS_PROVIDER_ORDER`, default Claude then OpenAI). A provider that reports a usage limit is skipped for at least an hour and shown on the page as "Limit reached until ...".
 - **XP, levels and slots.** Agents earn XP for finished tasks, successful delegations, surviving a failover, lessons and adopted repos. Levels (max 20) unlock more child slots, so a busy, useful agent can grow a bigger team, up to `AGENTS_MAX_TOTAL` agents overall.
-- **Memory.** Agents store facts, episodes and lessons, and recall the most relevant ones (by importance, recency and keyword overlap) on each turn. Do not paste personal data about students or teachers into the chat; it is kept as memory.
+- **Memory.** Agents store facts, episodes and lessons, and recall the most relevant ones (by importance, recency and keyword overlap) on each turn. Do not paste personal data about students or teachers into the chat; it is kept as memory. Run `npm run agents:compact` (or `-- --dry-run`) to compact old, low-importance episodes (`importance <= 3`) for agents over the memory threshold (default 20, keeping the newest 5 episodes) into fewer, denser memories in one DB transaction. High-importance memories (`>= 4`), facts and lessons are never compacted, an audit trail is recorded (`agent_memories.compacted_from` and `audit_log`), and memories stay untouched if the LLM fails.
+- **Streaming chat.** The chat panel streams live progress from `POST /api/admin/agents/chat` as Server-Sent Events (`agent_started`, `delegated`, `reply`, `done`, `error`), reusing admin auth and keeping the per-turn limits (12 LLM calls, depth 3, wall-clock deadline). If streaming fails before any events arrive, it falls back automatically to the `sendToSuperAgent` Server Action.
 
 ### Agent World
 
@@ -142,7 +143,7 @@ Optional: API keys still work. If `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set
 
 ### Weekly job
 
-`npm run agents:weekly` finds the most-starred new GitHub repository (created in the last 7 days) that is not adopted yet. The Research Scout agent reads its README, writes a summary and ideas for this project, and stores them as lessons in its memory. Add `-- --dry-run` to only see which repo would be picked (no AI calls, no writes). Set `GITHUB_TOKEN` (optional, public data only) to avoid GitHub API rate limits.
+`npm run agents:weekly` finds the most-starred new GitHub repository (created in the last 7 days) that matches the selection policy and has not been adopted yet. The Research Scout agent reads its README, writes a summary and ideas for this project, and stores them as lessons in its memory. Every run (manual, cron, dry-run, or failed) is recorded in `adoption_runs`; the last 10 runs and a **Run adoption now** button (admin only, concurrency-locked with a 10-minute cooldown) appear on `/admin/agents`. Add `-- --dry-run` to print every candidate with its rejection reason and the chosen repo (no README fetch, no AI calls, no writes to `adopted_repos`). Set `GITHUB_TOKEN` (optional, public data only) to avoid GitHub API rate limits.
 
 Schedule it on the same machine **and as the same OS user** that ran `claude login` / `codex login`, otherwise the CLIs are not logged in for the job. GitHub Actions cannot be used for this: a hosted runner has no CLI login. Run it from the project folder (it loads `.env.local`). Examples for Sundays at 09:00:
 
@@ -186,6 +187,15 @@ All optional, see `.env.example`.
 | `AGENTS_DAILY_ENABLED` | on for self-hosted Node | Set to `0` to disable automatic startup and midnight review. The CLI remains available. |
 | `AGENTS_FAKE_PROVIDER` | off | `1` replaces all real calls with deterministic fakes (tests, demos). |
 | `GITHUB_TOKEN` | none | Weekly job only: raises the GitHub rate limit. |
+| `AGENTS_ADOPT_MIN_STARS` | 25 | Minimum star count for adopting a trending repo. |
+| `AGENTS_ADOPT_EXCLUDE_FORKS` | `true` | Exclude forks (also adds `fork:false` to the search query). |
+| `AGENTS_ADOPT_EXCLUDE_ARCHIVED` | `true` | Exclude archived repos (also adds `archived:false` to the search query). |
+| `AGENTS_ADOPT_REQUIRE_DESCRIPTION` | `true` | Skip repos without a non-empty description. |
+| `AGENTS_ADOPT_EXCLUDE_LISTS` | `true` | Skip `awesome-*` and list/collection repositories. |
+| `AGENTS_ADOPT_LANGUAGES` | unset (any) | Comma-separated allow-list of repository languages. |
+| `AGENTS_ADOPT_DENY_TOPICS` | unset (none) | Comma-separated deny-list of repository topics. |
+| `AGENTS_ADOPT_MIN_README_CHARS` | 0 | Optional minimum trimmed README length (checked after fetch). |
+| `AGENTS_ADOPT_COOLDOWN_MS` / `_MINUTES` | 600000 (10 min) | Cooldown between manual/real adoption runs. |
 
 ### Limits and policy (read this)
 
@@ -225,7 +235,7 @@ Import the repository in Vercel, connect a Neon Postgres database (Storage), set
 
 ## Known limitations
 
-- Practice questions are a small original set. The legacy CSV import interface lives on the archive branch.
+- Practice questions are a small original set. The legacy CSV import interface lives in the ascent-cfa-admin repository.
 - Resetting a password does not sign out existing sessions (sessions are stateless 7-day tokens), and there is no self-service password change, password reset email or email verification.
 - No rate limiting yet (see Security notes).
 - Homework files live in the database; for larger files move storage to an object store (only `src/services/files.ts` touches the bytes).

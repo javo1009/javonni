@@ -40,6 +40,9 @@ export function MemoryList({
                   </Badge>
                   <span>Importance {m.importance}/5</span>
                   <span>· {m.source}</span>
+                  {m.compactedFrom && m.compactedFrom > 0 ? (
+                    <span>· compacted from {m.compactedFrom}</span>
+                  ) : null}
                   <time dateTime={m.createdAt}>
                     · {formatDateTime(new Date(m.createdAt), timeZone)}
                   </time>

@@ -5,7 +5,7 @@ import type {
   ProviderId,
   ProviderState,
 } from "@/domain/agents/types";
-import type { AgentStore } from "../store-types";
+import type { AdoptionRunRecord, AgentStore } from "../store-types";
 
 // In-memory AgentStore for unit tests (no database). Mirrors the rules of the real
 // store: a single root, unique sibling names (case-insensitive), listAgents hides retired
@@ -39,6 +39,7 @@ export type MemoryStore = AgentStore & {
   readonly messages: StoredMessage[];
   readonly providerStates: Partial<Record<ProviderId, ProviderState>>;
   readonly adoptedRepos: StoredAdoptedRepo[];
+  readonly adoptionRuns: AdoptionRunRecord[];
   /** Seed an agent directly (tests). */
   seedAgent(input: Partial<AgentNode> & { name: string }): AgentNode;
   byName(name: string): AgentNode | undefined;
@@ -52,6 +53,7 @@ export function createMemoryStore(opts: { now?: () => Date } = {}): MemoryStore 
   const messages: StoredMessage[] = [];
   const providerStates: Partial<Record<ProviderId, ProviderState>> = {};
   const adoptedRepos: StoredAdoptedRepo[] = [];
+  const adoptionRuns: AdoptionRunRecord[] = [];
   let seq = 0;
   const nextId = (prefix: string) => `${prefix}-${++seq}`;
 
@@ -107,6 +109,9 @@ export function createMemoryStore(opts: { now?: () => Date } = {}): MemoryStore 
     },
     get adoptedRepos() {
       return adoptedRepos;
+    },
+    get adoptionRuns() {
+      return adoptionRuns;
     },
 
     seedAgent(input) {
@@ -166,8 +171,23 @@ export function createMemoryStore(opts: { now?: () => Date } = {}): MemoryStore 
         .slice(0, limit)
         .map((m) => ({ ...m }));
     },
-    async addMemory(agentId, memory: { kind: MemoryKind; content: string; importance: number; source: string }) {
-      memories.push({ id: nextId("mem"), agentId, createdAt: now(), ...memory });
+    async addMemory(
+      agentId,
+      memory: {
+        kind: MemoryKind;
+        content: string;
+        importance: number;
+        source: string;
+        compactedFrom?: number | null;
+      },
+    ) {
+      memories.push({
+        id: nextId("mem"),
+        agentId,
+        createdAt: now(),
+        ...memory,
+        compactedFrom: memory.compactedFrom ?? null,
+      });
     },
 
     async logMessage(msg) {
@@ -195,6 +215,45 @@ export function createMemoryStore(opts: { now?: () => Date } = {}): MemoryStore 
     async recordAdoptedRepo(input) {
       if (adoptedRepos.some((r) => r.fullName.toLowerCase() === input.fullName.toLowerCase())) return;
       adoptedRepos.push({ ...input, adoptedAt: now() });
+    },
+
+    async recordAdoptionRun(input) {
+      if (input.id) {
+        const existing = adoptionRuns.find((r) => r.id === input.id);
+        if (existing) {
+          Object.assign(existing, {
+            finishedAt: input.finishedAt,
+            status: input.status,
+            repoFullName: input.repoFullName,
+            errorMessage: input.errorMessage,
+            durationMs: input.durationMs,
+            provider: input.provider,
+          });
+          return { ...existing };
+        }
+      }
+      const record: AdoptionRunRecord = {
+        id: input.id ?? nextId("run"),
+        startedAt: input.startedAt,
+        finishedAt: input.finishedAt,
+        trigger: input.trigger,
+        status: input.status,
+        repoFullName: input.repoFullName,
+        errorMessage: input.errorMessage,
+        durationMs: input.durationMs,
+        provider: input.provider,
+        triggeredBy: input.triggeredBy,
+      };
+      adoptionRuns.push(record);
+      return { ...record };
+    },
+
+    async listAdoptionRuns(limit = 10) {
+      const safeLimit = Math.min(Math.max(Math.floor(limit) || 10, 1), 100);
+      return [...adoptionRuns]
+        .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
+        .slice(0, safeLimit)
+        .map((r) => ({ ...r }));
     },
   };
 }

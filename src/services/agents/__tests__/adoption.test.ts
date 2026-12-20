@@ -253,4 +253,32 @@ describe("adoptTrendingRepo", () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ nope: true }))) as unknown as typeof fetch;
     await expect(adoptTrendingRepo(deps, { fetchImpl, now: NOW })).rejects.toThrow(/Unexpected GitHub search response/);
   });
+
+  it("records run history on success and failure, and never masks results when history writes fail", async () => {
+    const ok = setup();
+    const f1 = stubFetch({ items: [item("b/top", 500)] });
+    await adoptTrendingRepo(ok.deps, { fetchImpl: f1.fetchImpl, now: NOW, trigger: "cron" });
+    expect(ok.store.adoptionRuns).toHaveLength(1);
+    expect(ok.store.adoptionRuns[0]).toMatchObject({
+      trigger: "cron",
+      status: "adopted",
+      repoFullName: "b/top",
+      errorMessage: null,
+      provider: "anthropic",
+    });
+
+    const brokenHistory = setup();
+    brokenHistory.store.recordAdoptionRun = vi.fn(async () => {
+      throw new Error("history DB down");
+    });
+    const res = await adoptTrendingRepo(brokenHistory.deps, {
+      fetchImpl: f1.fetchImpl,
+      now: NOW,
+    });
+    expect(res.status).toBe("adopted");
+    expect(res.repo?.fullName).toBe("b/top");
+
+    const failFetch = vi.fn(async () => new Response(JSON.stringify({ message: "Forbidden" }), { status: 403 })) as unknown as typeof fetch;
+    await expect(adoptTrendingRepo(brokenHistory.deps, { fetchImpl: failFetch, now: NOW })).rejects.toThrow(/HTTP 403/);
+  });
 });

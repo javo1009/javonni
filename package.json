@@ -17,6 +17,7 @@
     "agents:worker": "tsx --env-file-if-exists=.env.local scripts/research-worker.ts",
     "agents:weekly": "tsx --env-file-if-exists=.env.local scripts/weekly-trending.ts",
     "agents:daily": "tsx --env-file-if-exists=.env.local scripts/daily.ts",
+    "agents:compact": "tsx --env-file-if-exists=.env.local scripts/agents-compact.ts",
     "agents:doctor": "tsx --env-file-if-exists=.env.local scripts/agents-doctor.ts",
     "test:e2e": "playwright test",
     "vercel-build": "tsx scripts/deploy-setup.ts && next build"
