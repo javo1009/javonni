@@ -4,7 +4,7 @@ import { AppShell, TabNav, type NavItem } from "@/components/shell/app-shell";
 import { requireRole } from "@/server/dal";
 
 export const metadata: Metadata = {
-  title: { default: "Agent World", template: "%s · Ascent" },
+  title: { default: "Agent World", template: "%s · Agent World" },
   description: "Coordinate your AI team, inspect assignments and review lessons in Agent World.",
 };
 
@@ -21,7 +21,7 @@ const NAV: NavItem[] = [
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const user = await requireRole("admin");
   return (
-    <AppShell user={user} areaLabel="Agent operations" showStudyFooter={false}>
+    <AppShell user={user}>
       <TabNav items={NAV} label="Agent workspace" />
       {children}
     </AppShell>

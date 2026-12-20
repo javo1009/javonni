@@ -32,8 +32,7 @@ import { POST } from "@/app/api/admin/agents/chat/route";
 import { encrypt, SESSION_COOKIE } from "@/server/session";
 
 let admin: Actor;
-let teacher: Actor;
-let student: Actor;
+let member: Actor;
 const origSecret = process.env.SESSION_SECRET;
 const origFake = process.env.AGENTS_FAKE_PROVIDER;
 
@@ -56,8 +55,7 @@ beforeAll(async () => {
   process.env.AGENTS_FAKE_PROVIDER = "1";
   currentDb = await createTestDb();
   admin = await makeActor(currentDb.db, "stream-admin@x.test", "admin");
-  teacher = await makeActor(currentDb.db, "stream-teacher@x.test", "teacher");
-  student = await makeActor(currentDb.db, "stream-student@x.test", "student");
+  member = await makeActor(currentDb.db, "stream-member@x.test", "member");
 });
 
 beforeEach(() => {
@@ -82,10 +80,7 @@ describe("POST /api/admin/agents/chat", () => {
     const unauth = await POST(req());
     expect(unauth.status).toBe(401);
 
-    cookieHeader = await cookieFor(teacher);
-    expect((await POST(req())).status).toBe(403);
-
-    cookieHeader = await cookieFor(student);
+    cookieHeader = await cookieFor(member);
     expect((await POST(req())).status).toBe(403);
 
     expect(await currentDb.db.select().from(agents)).toHaveLength(0);

@@ -13,29 +13,25 @@ import type { RuntimeDeps } from "../runtime";
 
 let t: TestDb;
 let admin: Actor;
-let teacher: Actor;
-let student: Actor;
+let member: Actor;
 
 const FAKE_ENV = { AGENTS_FAKE_PROVIDER: "1" };
 
 beforeAll(async () => {
   t = await createTestDb();
   admin = await makeActor(t.db, "admin@x.test", "admin");
-  teacher = await makeActor(t.db, "teacher@x.test", "teacher");
-  student = await makeActor(t.db, "student@x.test", "student");
+  member = await makeActor(t.db, "member@x.test", "member");
 });
 afterAll(() => t.drop());
 
 describe("authorization", () => {
   it("rejects non-admins everywhere and leaves no trace", async () => {
     const deps = createRuntimeDeps(t.db, FAKE_ENV);
-    for (const who of [teacher, student]) {
-      await expect(chat(t.db, who, "hello", deps)).rejects.toBeInstanceOf(ForbiddenError);
-      await expect(getOverview(t.db, who, { env: FAKE_ENV })).rejects.toBeInstanceOf(ForbiddenError);
-      await expect(getAgentMemories(t.db, who, "00000000-0000-4000-8000-000000000000")).rejects.toBeInstanceOf(
-        ForbiddenError,
-      );
-    }
+    await expect(chat(t.db, member, "hello", deps)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(getOverview(t.db, member, { env: FAKE_ENV })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(getAgentMemories(t.db, member, "00000000-0000-4000-8000-000000000000")).rejects.toBeInstanceOf(
+      ForbiddenError,
+    );
     expect(await t.db.select().from(agents)).toHaveLength(0);
     expect(await t.db.select().from(auditLog).where(eq(auditLog.action, "agents.chat"))).toHaveLength(0);
   });

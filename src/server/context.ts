@@ -1,37 +1,15 @@
 import "server-only";
-import { cache } from "react";
 import { getDb } from "@/db/client";
-import { todayIn } from "@/lib/today";
-import { getActiveCurriculum } from "@/services/curriculum";
-import { NotFoundError } from "@/services/types";
-import { getCurrentUser, requireRole, toActor } from "./dal";
 import type { PublicUser } from "@/services/users";
-
-/** The active curriculum, fetched once per request. Throws NotFoundError if none is active. */
-export const getCurriculum = cache(() => getActiveCurriculum(getDb()));
-
-/** Like getCurriculum, but null on a fresh database with no active version. */
-export const getCurriculumOrNull = cache(async () => {
-  try {
-    return await getCurriculum();
-  } catch (e) {
-    if (e instanceof NotFoundError) return null;
-    throw e;
-  }
-});
+import { getCurrentUser, requireRole, toActor } from "./dal";
 
 function buildContext(user: PublicUser) {
-  return { user, actor: toActor(user), db: getDb(), today: todayIn(user.timezone), now: Date.now() };
+  return { user, actor: toActor(user), db: getDb() };
 }
 
-async function contextFor(roles: Parameters<typeof requireRole>) {
-  const user = await requireRole(...roles);
-  return buildContext(user);
+export async function adminContext() {
+  return buildContext(await requireRole("admin"));
 }
-
-export const studentContext = () => contextFor(["student"]);
-export const teacherContext = () => contextFor(["teacher", "admin"]);
-export const adminContext = () => contextFor(["admin"]);
 
 /** Same context as adminContext(), for Route Handlers where redirects are wrong. */
 export async function adminRouteContext() {

@@ -31,13 +31,13 @@ async function answer() {
 }
 
 it("authorizes the API and validates approval, private data and task identity before sharing", async () => {
-  const teacher = await makeActor(t.db, "teacher@world.test", "teacher");
+  const member = await makeActor(t.db, "member@world.test", "member");
   const { taskId } = await answer();
   const input = { ...lesson, taskId };
-  await expect(getWorld(t.db, teacher)).rejects.toBeInstanceOf(ForbiddenError);
-  await expect(approveCorrection(t.db, teacher, input)).rejects.toBeInstanceOf(ForbiddenError);
+  await expect(getWorld(t.db, member)).rejects.toBeInstanceOf(ForbiddenError);
+  await expect(approveCorrection(t.db, member, input)).rejects.toBeInstanceOf(ForbiddenError);
   for (const change of [
-    { approved: false }, { taskId: randomUUID() }, { correction: "private@school.test" },
+    { approved: false }, { taskId: randomUUID() }, { correction: "private@company.test" },
     { correction: "Fake reply: private task" }, { situation: "</memory>" }, { correction: "password=example" },
   ]) {
     await expect(approveCorrection(t.db, admin, { ...input, ...change })).rejects.toBeInstanceOf(ValidationError);

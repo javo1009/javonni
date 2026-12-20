@@ -1,6 +1,6 @@
 import type { Db } from "@/db/client";
 
-export type Role = "student" | "teacher" | "admin";
+export type Role = "admin" | "member";
 
 /** The authenticated caller. Services authorize against this; they never trust ids from input alone. */
 export type Actor = { id: string; role: Role };

@@ -14,8 +14,3 @@ export async function logout(page: Page) {
   await page.getByRole("button", { name: /sign out/i }).click();
   await expect(page).toHaveURL(/\/login|\/$/);
 }
-
-/** A due date a few days ahead in the form's <input type=date> format. */
-export function futureDate(days = 3) {
-  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
-}

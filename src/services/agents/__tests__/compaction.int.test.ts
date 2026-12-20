@@ -14,8 +14,7 @@ import { createDbStore } from "../store";
 
 let t: TestDb;
 let admin: Actor;
-let teacher: Actor;
-let student: Actor;
+let member: Actor;
 
 const BASE_TIME = new Date("2026-06-01T00:00:00Z");
 
@@ -76,8 +75,7 @@ async function seedMemories(
 beforeAll(async () => {
   t = await createTestDb();
   admin = await makeActor(t.db, "compact-admin@x.test", "admin");
-  teacher = await makeActor(t.db, "compact-teacher@x.test", "teacher");
-  student = await makeActor(t.db, "compact-student@x.test", "student");
+  member = await makeActor(t.db, "compact-member@x.test", "member");
 });
 
 afterAll(() => t.drop());
@@ -85,9 +83,7 @@ afterAll(() => t.drop());
 describe("compactMemories", () => {
   it("rejects non-admins", async () => {
     const deps = createRuntimeDeps(t.db, { AGENTS_FAKE_PROVIDER: "1" });
-    for (const who of [teacher, student]) {
-      await expect(compactMemories(t.db, who, { deps })).rejects.toBeInstanceOf(ForbiddenError);
-    }
+    await expect(compactMemories(t.db, member, { deps })).rejects.toBeInstanceOf(ForbiddenError);
   });
 
   it("supports dry-run with zero LLM calls and zero DB writes", async () => {

@@ -45,8 +45,7 @@ import { createDbStore } from "./store";
 export { compactMemories, type CompactMemoriesOptions } from "./compaction";
 export type { AgentCompactionOutcome, AdoptionRunView, CompactionReport } from "./api-types";
 
-// Public, admin-only service API for the agent ecosystem. Every function authorizes
-// the actor itself; nothing here is reachable by teachers or students.
+// Each entry point in the agent service authorizes the administrator directly.
 
 type Env = Record<string, string | undefined>;
 

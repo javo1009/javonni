@@ -7,10 +7,10 @@ import { cn } from "@/lib/cn";
 export type NavItem = {
   href: string;
   label: string;
-  /** Only highlight on an exact path match (for section roots like /student). */
+  /** Only highlight on an exact path match. */
   exact?: boolean;
   alias?: string;
-  /** A small count shown beside the label (e.g. open homework). */
+  /** A small count shown beside the label. */
   badge?: number | string;
 };
 
@@ -19,7 +19,7 @@ function isActive(path: string, item: NavItem) {
   return item.exact ? path === item.href : path === item.href || path.startsWith(item.href + "/");
 }
 
-/** Underlined tab strip, like the tracker's section tabs. Scrolls sideways on narrow screens. */
+/** Underlined workspace tabs. Scrolls sideways on narrow screens. */
 export function TabNav({ items, label = "Sections" }: { items: NavItem[]; label?: string }) {
   const path = usePathname();
   return (

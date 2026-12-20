@@ -4,11 +4,11 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "Ascent · CFA® Level I study tracker",
-    template: "%s · Ascent",
+    default: "Agent World",
+    template: "%s · Agent World",
   },
   description:
-    "Track every 2027 CFA Level I module, study hours and mock exams against your plan. Teachers see progress and set homework.",
+    "Manage your Agent World team, assign research and review reports.",
 };
 
 export const viewport: Viewport = {

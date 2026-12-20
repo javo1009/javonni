@@ -53,10 +53,10 @@ async function fixture() {
 }
 
 it("checks administrator access before reading reports, agent statistics or resource usage", async () => {
-  const teacher = await makeActor(t.db, "teacher@insights.test", "teacher");
-  await expect(getResearchReports(t.db, teacher, "")).rejects.toBeInstanceOf(ForbiddenError);
-  await expect(getResearchPerformance(t.db, teacher)).rejects.toBeInstanceOf(ForbiddenError);
-  await expect(getResearchResources(t.db, teacher)).rejects.toBeInstanceOf(ForbiddenError);
+  const member = await makeActor(t.db, "member@insights.test", "member");
+  await expect(getResearchReports(t.db, member, "")).rejects.toBeInstanceOf(ForbiddenError);
+  await expect(getResearchPerformance(t.db, member)).rejects.toBeInstanceOf(ForbiddenError);
+  await expect(getResearchResources(t.db, member)).rejects.toBeInstanceOf(ForbiddenError);
 });
 
 it("searches by ID, title and prior findings while keeping the whole decision history and evidence", async () => {

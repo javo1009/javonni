@@ -19,11 +19,6 @@ test("the office and its live feed are private to admins", async ({ page }) => {
   await page.goto(world);
   await expect(page).toHaveURL(/\/login/);
   expect(await page.evaluate(async (url) => (await fetch(url)).status, api)).toBe(401);
-
-  await login(page, "teacher@ascent.demo");
-  await page.goto(world);
-  await expect(page).toHaveURL(/\/teacher$/);
-  expect(await page.evaluate(async (url) => (await fetch(url)).status, api)).toBe(403);
 });
 
 test("the office renders and polls live data on a phone", async ({ page }) => {

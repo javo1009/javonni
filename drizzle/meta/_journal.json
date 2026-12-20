@@ -20,7 +20,7 @@
       "idx": 2,
       "version": "7",
       "when": 1791276989532,
-      "tag": "0002_module_tracking",
+      "tag": "0002_unique_email",
       "breakpoints": true
     },
     {
@@ -70,6 +70,13 @@
       "version": "7",
       "when": 1797707425540,
       "tag": "0009_agents_compaction_adoption_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797755753340,
+      "tag": "0010_workspace_roles",
       "breakpoints": true
     }
   ]

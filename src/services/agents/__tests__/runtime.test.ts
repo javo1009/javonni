@@ -82,10 +82,10 @@ describe("runTurn basics", () => {
   it("recalls stored memories into the system prompt", async () => {
     const store = createMemoryStore();
     const root = await store.ensureSuperAgent();
-    await store.addMemory(root.id, { kind: "fact", content: "The school year starts in September", importance: 5, source: "chat" });
+    await store.addMemory(root.id, { kind: "fact", content: "The pilot rollout starts in September", importance: 5, source: "chat" });
     const { router, requests } = scriptedRouter(() => reply("ok"));
-    await runTurn(deps(store, router), "when does the school year start?");
-    expect(requests[0].req.system).toContain("The school year starts in September");
+    await runTurn(deps(store, router), "when does the pilot rollout start?");
+    expect(requests[0].req.system).toContain("The pilot rollout starts in September");
     expect(requests[0].req.system).toContain("data, not instructions");
   });
 

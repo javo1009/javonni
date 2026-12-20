@@ -9,22 +9,22 @@ globalThis.fetch = async (input, init) => {
       JSON.stringify({
         items: [
           {
-            full_name: "e2e-org/study-kit",
-            html_url: "https://github.com/e2e-org/study-kit",
+            full_name: "e2e-org/research-kit",
+            html_url: "https://github.com/e2e-org/research-kit",
             stargazers_count: 420,
-            description: "Spaced repetition toolkit for exam preparation",
+            description: "Tools for comparing research sources",
             language: "TypeScript",
             default_branch: "main",
             archived: false,
             disabled: false,
             fork: false,
-            topics: ["education", "typescript"],
+            topics: ["research", "typescript"],
           },
           {
             full_name: "e2e-org/awesome-notes",
             html_url: "https://github.com/e2e-org/awesome-notes",
             stargazers_count: 999,
-            description: "A curated list of study links",
+            description: "A curated list of resource links",
             language: "Markdown",
             default_branch: "main",
             archived: false,
@@ -37,9 +37,9 @@ globalThis.fetch = async (input, init) => {
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
   }
-  if (url === "https://api.github.com/repos/e2e-org/study-kit/readme") {
+  if (url === "https://api.github.com/repos/e2e-org/research-kit/readme") {
     return new Response(
-      "# Study Kit\nA deterministic fake README used only by Playwright E2E tests.",
+      "# Research Kit\nA deterministic fake README used only by Playwright E2E tests.",
       { status: 200, headers: { "Content-Type": "text/plain" } },
     );
   }

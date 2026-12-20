@@ -43,10 +43,10 @@ describe("scoreMemory", () => {
   });
 
   it("keyword overlap boosts up to 2x, case-insensitively", () => {
-    const m = mem({ id: "1", content: "Students struggle with Vector Calculus" });
+    const m = mem({ id: "1", content: "The team uses Vector Search" });
     const none = scoreMemory(m, "pizza", NOW);
     const half = scoreMemory(m, "vector pizza", NOW);
-    const full = scoreMemory(m, "VECTOR calculus", NOW);
+    const full = scoreMemory(m, "VECTOR search", NOW);
     expect(half).toBeCloseTo(none * 1.5);
     expect(full).toBeCloseTo(none * 2);
   });

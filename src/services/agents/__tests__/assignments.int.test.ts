@@ -32,11 +32,11 @@ beforeEach(async () => {
 afterEach(() => t.drop());
 
 it("restricts every read and write to admins and validates the brief before saving", async () => {
-  const teacher = await makeActor(t.db, "teacher@assignments.test", "teacher");
-  await expect(createAssignment(t.db, teacher, input)).rejects.toBeInstanceOf(ForbiddenError);
-  await expect(getAssignmentBoard(t.db, teacher)).rejects.toBeInstanceOf(ForbiddenError);
-  await expect(getAssignment(t.db, teacher, randomUUID())).rejects.toBeInstanceOf(ForbiddenError);
-  await expect(updateAssignment(t.db, teacher, randomUUID(), { action: "queue" })).rejects.toBeInstanceOf(
+  const member = await makeActor(t.db, "member@assignments.test", "member");
+  await expect(createAssignment(t.db, member, input)).rejects.toBeInstanceOf(ForbiddenError);
+  await expect(getAssignmentBoard(t.db, member)).rejects.toBeInstanceOf(ForbiddenError);
+  await expect(getAssignment(t.db, member, randomUUID())).rejects.toBeInstanceOf(ForbiddenError);
+  await expect(updateAssignment(t.db, member, randomUUID(), { action: "queue" })).rejects.toBeInstanceOf(
     ForbiddenError,
   );
   for (const invalid of [

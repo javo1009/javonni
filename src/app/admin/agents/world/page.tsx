@@ -7,7 +7,7 @@ import { adminContext } from "@/server/context";
 import { createRuntimeDeps, getOverview } from "@/services/agents";
 import { getWorld } from "@/services/agents/world";
 
-export const metadata: Metadata = { title: "Agent World" };
+export const metadata: Metadata = { title: { absolute: "Agent World" } };
 export const maxDuration = 60;
 
 export default async function WorldPage({ searchParams }: {

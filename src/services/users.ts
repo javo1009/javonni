@@ -1,6 +1,6 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { burnPasswordCheck, hashPassword, verifyPassword } from "@/lib/password";
-import { classes, enrollments, users } from "@/db/schema";
+import { users } from "@/db/schema";
 import { isValidTimezone } from "@/lib/today";
 import { ValidationError, type Db, type Role } from "./types";
 
@@ -9,7 +9,9 @@ export type PublicUser = { id: string; email: string; name: string; role: Role; 
 const normEmail = (e: string) => e.trim().toLowerCase();
 
 export async function authenticate(db: Db, email: string, password: string): Promise<PublicUser | null> {
-  const [row] = await db.select().from(users).where(eq(users.email, normEmail(email))).limit(1);
+  const [row] = await db.select().from(users)
+    .where(and(eq(users.email, normEmail(email)), eq(users.role, "admin")))
+    .limit(1);
   if (!row || row.disabledAt) {
     await burnPasswordCheck(password); // keep timing similar for unknown emails
     return null;
@@ -57,34 +59,6 @@ export async function createUser(
     if (isUniqueViolation(e)) throw new ValidationError("An account with this email already exists.");
     throw e;
   }
-}
-
-/** Student self-registration: requires a valid, non-archived class join code. */
-export async function registerStudent(
-  db: Db,
-  input: { name: string; email: string; password: string; joinCode: string; timezone?: string },
-): Promise<PublicUser> {
-  const code = input.joinCode.trim().toUpperCase();
-  const [cls] = await db
-    .select({ id: classes.id })
-    .from(classes)
-    .where(and(eq(classes.joinCode, code), eq(classes.archived, false)))
-    .limit(1);
-  if (!cls) throw new ValidationError("That class code isn't valid. Check it with your teacher.");
-  const user = await createUser(db, {
-    email: input.email,
-    name: input.name,
-    role: "student",
-    password: input.password,
-    timezone: input.timezone,
-  });
-  await db.insert(enrollments).values({ classId: cls.id, studentId: user.id }).onConflictDoNothing();
-  return user;
-}
-
-export async function countUsers(db: Db): Promise<number> {
-  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(users);
-  return r.n;
 }
 
 function isUniqueViolation(e: unknown): boolean {

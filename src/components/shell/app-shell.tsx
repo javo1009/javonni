@@ -4,7 +4,7 @@ import { logout } from "@/app/actions/auth";
 import { TabNav, type NavItem } from "./nav-links";
 import { ThemeToggle } from "./theme-toggle";
 
-export function Logo({ subtitle }: { subtitle?: string }) {
+export function Logo() {
   return (
     <span className="flex items-center gap-3">
       <span
@@ -14,8 +14,8 @@ export function Logo({ subtitle }: { subtitle?: string }) {
         A
       </span>
       <span className="leading-tight">
-        <strong className="block text-[1.05rem] font-bold tracking-[0.01em] text-ink">Ascent</strong>
-        <small className="block text-[0.82rem] text-ink-3">{subtitle ?? "CFA® Level I study tracker"}</small>
+        <strong className="block text-[1.05rem] font-bold tracking-[0.01em] text-ink">Agent World</strong>
+        <small className="block text-[0.82rem] text-ink-3">Operations workspace</small>
       </span>
     </span>
   );
@@ -27,16 +27,9 @@ export function Logo({ subtitle }: { subtitle?: string }) {
  */
 export function AppShell({
   user,
-  areaLabel,
-  showStudyFooter = true,
-  actions,
   children,
 }: {
   user: { name: string; role: string };
-  areaLabel: string;
-  showStudyFooter?: boolean;
-  /** Extra controls in the top bar, before the account controls (e.g. a class switcher). */
-  actions?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -45,11 +38,10 @@ export function AppShell({
         Skip to content
       </a>
       <header className="flex min-h-[86px] flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-border py-3">
-        <Link href="/" aria-label="Ascent home">
-          <Logo subtitle={areaLabel} />
+        <Link href="/" aria-label="Workspace home">
+          <Logo />
         </Link>
         <div className="flex flex-wrap items-center gap-2.5">
-          {actions}
           <span className="max-w-48 truncate text-sm text-ink-2" title={user.name}>
             {user.name}
           </span>
@@ -62,9 +54,6 @@ export function AppShell({
         </div>
       </header>
       <main id="main">{children}</main>
-      {showStudyFooter && <footer className="mt-9 border-t border-border pb-10 pt-5 text-xs text-ink-3">
-        Ascent is an independent study tool and is not affiliated with CFA Institute. CFA® and Chartered Financial Analyst® are trademarks owned by CFA Institute.
-      </footer>}
     </div>
   );
 }

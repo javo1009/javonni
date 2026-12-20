@@ -68,14 +68,12 @@ function makeDeps(t: TestDb, opts: { failProviders?: boolean; now?: () => Date }
 }
 
 let t: TestDb;
-let teacher: Actor;
-let student: Actor;
+let member: Actor;
 
 beforeAll(async () => {
   t = await createTestDb();
   await makeActor(t.db, "adopt-admin@x.test", "admin");
-  teacher = await makeActor(t.db, "adopt-teacher@x.test", "teacher");
-  student = await makeActor(t.db, "adopt-student@x.test", "student");
+  member = await makeActor(t.db, "adopt-member@x.test", "member");
 });
 
 afterAll(() => t.drop());
@@ -83,9 +81,7 @@ afterAll(() => t.drop());
 describe("adoption v2 integration", () => {
   it("rejects non-admins from runManualAdoption", async () => {
     const deps = makeDeps(t);
-    for (const who of [teacher, student]) {
-      await expect(runManualAdoption(t.db, who, { deps })).rejects.toBeInstanceOf(ForbiddenError);
-    }
+    await expect(runManualAdoption(t.db, member, { deps })).rejects.toBeInstanceOf(ForbiddenError);
     expect(await t.db.select().from(adoptionRuns)).toHaveLength(0);
   });
 

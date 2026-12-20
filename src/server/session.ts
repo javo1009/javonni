@@ -31,14 +31,14 @@ export async function decrypt(token: string | undefined): Promise<SessionPayload
   try {
     const { payload } = await jwtVerify(token, key(), { algorithms: ["HS256"] });
     const role = payload.role;
-    if (typeof payload.sub !== "string" || (role !== "student" && role !== "teacher" && role !== "admin")) return null;
+    if (typeof payload.sub !== "string" || (role !== "member" && role !== "admin")) return null;
     return { sub: payload.sub, role };
   } catch {
     return null;
   }
 }
 
-export async function createSession(userId: string, role: Role): Promise<void> {
+export async function createSession(userId: string, role: "admin"): Promise<void> {
   const token = await encrypt({ sub: userId, role });
   const store = await cookies();
   store.set(SESSION_COOKIE, token, {

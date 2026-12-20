@@ -18,13 +18,13 @@ const item = (over: Record<string, unknown> = {}) => ({
   full_name: "acme/widget",
   html_url: "https://github.com/acme/widget",
   stargazers_count: 100,
-  description: "A widget toolkit for studying",
+  description: "A widget toolkit for dashboards",
   language: "TypeScript",
   default_branch: "main",
   archived: false,
   disabled: false,
   fork: false,
-  topics: ["education"],
+  topics: ["automation"],
   ...over,
 });
 
@@ -94,13 +94,13 @@ describe("parseSearchResponse", () => {
         fullName: "acme/widget",
         url: "https://github.com/acme/widget",
         stars: 100,
-        description: "A widget toolkit for studying",
+        description: "A widget toolkit for dashboards",
         language: "TypeScript",
         defaultBranch: "main",
         fork: false,
         archived: false,
         disabled: false,
-        topics: ["education"],
+        topics: ["automation"],
       },
     ]);
   });
@@ -201,9 +201,9 @@ describe("isListOrCollectionRepo", () => {
   it("keeps ordinary software repositories", () => {
     expect(
       isListOrCollectionRepo(
-        repo("org/study-tracker", 500, {
-          description: "Spaced repetition flashcard engine written in TypeScript",
-          topics: ["typescript", "education"],
+        repo("org/workflow-engine", 500, {
+          description: "Workflow engine written in TypeScript",
+          topics: ["typescript", "automation"],
         }),
       ),
     ).toBe(false);

@@ -1,15 +1,14 @@
 // Create a user from the command line, e.g. the first admin of a fresh deployment.
 //
-//   npm run user:create -- admin@academy.example "Avery Admin" admin
+//   npm run user:create -- admin@company.example "Avery Admin" admin
 //
 // The password comes from ASCENT_NEW_PASSWORD, or is prompted for (twice, not echoed)
 // when run in a terminal. It is never accepted as a command-line argument, so it
 // doesn't end up in shell history or process listings.
 import { closeDb, directDatabaseUrl, getDb } from "../src/db/client";
 import { createUser } from "../src/services/users";
-import type { Role } from "../src/services/types";
 
-const ROLES: Role[] = ["student", "teacher", "admin"];
+
 const MIN_LENGTH = 10;
 
 function usage(msg?: string): never {
@@ -18,11 +17,11 @@ function usage(msg?: string): never {
     [
       "Usage: npm run user:create -- <email> <name> <role>",
       "",
-      "  role       one of: admin, teacher, student",
+      "  role       admin",
       "  password   set ASCENT_NEW_PASSWORD, or type it when prompted (needs a terminal)",
       "",
       "Uses DATABASE_URL_UNPOOLED if set, otherwise DATABASE_URL (.env.local is loaded if present).",
-      'Example: npm run user:create -- admin@academy.example "Avery Admin" admin',
+      'Example: npm run user:create -- admin@company.example "Avery Admin" admin',
     ].join("\n"),
   );
   process.exit(1);
@@ -82,7 +81,7 @@ async function main() {
   if (!email || !name || !role) usage();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) usage(`"${email}" is not a valid email address.`);
   if (name.trim().length < 2) usage("The name must be at least 2 characters.");
-  if (!ROLES.includes(role as Role)) usage(`Unknown role "${role}".`);
+  if (role !== "admin") usage(`Unknown role "${role}".`);
 
   const password = await readPassword();
   if (password.length < MIN_LENGTH) {
@@ -98,7 +97,7 @@ async function main() {
   if (!url) usage("Set DATABASE_URL (or DATABASE_URL_UNPOOLED).");
   const db = getDb(url);
   try {
-    const user = await createUser(db, { email, name, role: role as Role, password });
+    const user = await createUser(db, { email, name, role, password });
     console.log(`Created ${user.role} ${user.email} (${user.name}).`);
   } finally {
     await closeDb();

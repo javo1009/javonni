@@ -1,9 +1,7 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import * as z from "zod";
-import { users } from "@/db/schema";
 import { runAction, type ActionResult } from "@/server/action";
 import { adminContext } from "@/server/context";
 import {
@@ -13,7 +11,6 @@ import {
   resetUserPassword,
   setUserDisabled,
 } from "@/services/admin";
-import { NotFoundError, type Db } from "@/services/types";
 
 const refresh = () => revalidatePath("/admin", "layout");
 const bad = (e: z.ZodError): ActionResult<never> => ({
@@ -51,22 +48,11 @@ export async function createAccountAction(
   const p = CreateSchema.safeParse(input);
   if (!p.success) return bad(p.error);
   const r = await runAction(async () => {
-    const u = await createAccount(db, actor, { ...p.data, role: "admin" });
+    const u = await createAccount(db, actor, p.data);
     return { email: u.email };
   });
   if (r.ok) refresh();
   return r;
-}
-
-// The general account services accept all roles. Check the target independently
-// of the list filter, including disabled admins so they can be re-enabled.
-async function requireAdministrator(db: Db, userId: string) {
-  const [account] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.id, userId), eq(users.role, "admin")))
-    .limit(1);
-  if (!account) throw new NotFoundError("Administrator account not found.");
 }
 
 export async function setUserDisabledAction(
@@ -82,7 +68,6 @@ export async function setUserDisabledAction(
     .safeParse({ userId, disabled });
   if (!p.success) return bad(p.error);
   const r = await runAction(async () => {
-    await requireAdministrator(db, p.data.userId);
     return setUserDisabled(db, actor, p.data.userId, p.data.disabled);
   });
   if (r.ok) refresh();
@@ -102,7 +87,6 @@ export async function resetPasswordAction(
     .safeParse({ userId, password: newPassword });
   if (!p.success) return bad(p.error);
   const r = await runAction(async () => {
-    await requireAdministrator(db, p.data.userId);
     return resetUserPassword(db, actor, p.data.userId, p.data.password);
   });
   if (r.ok) refresh();

@@ -1,17 +1,11 @@
-// Runs before `next build` on Vercel (package.json "vercel-build"), so a deploy
-// needs no local tooling. Every step is idempotent:
-//   1. apply pending migrations
-//   2. load the 2027 Level I curriculum (102 modules) if no curriculum is active, plus sample questions
-//   3. create the first admin from ADMIN_EMAIL / ADMIN_PASSWORD if that user doesn't exist
-//   4. SEED_DEMO=1 only: create the demo class (shared demo password — throwaway deployments only)
+// Apply migrations and optionally provision an administrator before building.
 // Set SKIP_DB_SETUP=1 to skip everything (e.g. preview builds without a database).
 import { eq } from "drizzle-orm";
 import { closeDb, databaseUrl, directDatabaseUrl, getDb } from "../src/db/client";
 import { databaseLikeEnvNames } from "../src/db/env";
 import { runMigrations } from "../src/db/migrate";
 import { users } from "../src/db/schema";
-import { DEMO_DOMAIN, seedDemo } from "../src/db/seed/demo";
-import { ensureOfficialCurriculum, seedSampleQuestions } from "../src/db/seed/official";
+import { seedDemo } from "../src/db/seed/demo";
 import { createUser } from "../src/services/users";
 
 function fail(msg: string): never {
@@ -44,15 +38,6 @@ async function main() {
   await runMigrations(direct);
 
   const db = getDb(direct);
-  const cur = await ensureOfficialCurriculum(db);
-  console.log(
-    cur.action === "kept"
-      ? "Deploy setup: an imported curriculum is active; kept it."
-      : `Deploy setup: ${cur.action === "created" ? "loaded" : "activated"} the 2027 Level I curriculum (10 topics, 102 modules).`,
-  );
-  const added = await seedSampleQuestions(db, cur.versionId);
-  if (added) console.log(`Deploy setup: added ${added} sample questions.`);
-
   const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const adminPassword = process.env.ADMIN_PASSWORD;
   if (adminEmail && adminPassword) {
@@ -66,9 +51,8 @@ async function main() {
   }
 
   if (process.env.SEED_DEMO === "1") {
-    console.warn(`Deploy setup: SEED_DEMO=1 → demo accounts *@${DEMO_DOMAIN} with a shared public password. Throwaway deployments only.`);
-    const r = await seedDemo(db, { log: (s) => console.log(s) });
-    console.log(r.created ? `Deploy setup: demo class ready (join code ${r.joinCode}).` : "Deploy setup: demo data already present.");
+    console.warn("SEED_DEMO enables a public demo password. Use only on an isolated demo database.");
+    await seedDemo(db);
   }
   await closeDb();
   console.log("Deploy setup: done.");

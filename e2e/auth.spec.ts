@@ -1,54 +1,38 @@
 import { expect, test } from "@playwright/test";
-import { DEMO_PASSWORD, login, logout } from "./helpers";
+import { login, logout } from "./helpers";
 
-test.describe("access", () => {
-  test("signed-out visitors are sent to sign in", async ({ page }) => {
-    for (const path of ["/student", "/teacher", "/admin"]) {
-      await page.goto(path);
-      await expect(page).toHaveURL(/\/login/);
-    }
-  });
+test("the public entry point only offers workspace sign-in", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveTitle("Sign in · Agent World");
+  await expect(page.getByRole("main")).toContainText("Sign in to your Agent World workspace.");
+  await expect(page.getByRole("link")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect((await page.request.get("/register")).status()).toBe(404);
+});
 
-  test("a wrong password is refused with a message", async ({ page }) => {
-    await page.goto("/login");
-    await page.getByLabel("Email").fill("dana@ascent.demo");
-    await page.getByLabel("Password").fill("not-the-password");
-    await page.getByRole("button", { name: /sign in/i }).click();
-    await expect(page.locator("p[role=alert]")).toContainText(/incorrect/i);
-  });
+test("invalid credentials do not open the workspace", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill("admin@ascent.demo");
+  await page.getByLabel("Password").fill("not-the-password");
+  await page.getByRole("button", { name: /sign in/i }).click();
+  await expect(page.locator("p[role=alert]")).toContainText(/incorrect/i);
+  await page.goto("/admin");
+  await expect(page).toHaveURL(/\/login$/);
+});
 
-  test("each role lands in its own area and can't open the others", async ({ page }) => {
-    await login(page, "dana@ascent.demo");
-    await expect(page).toHaveURL(/\/student$/);
-    await page.goto("/teacher");
-    await expect(page).toHaveURL(/\/student$/);
-    await page.goto("/admin");
-    await expect(page).toHaveURL(/\/student$/);
-    await logout(page);
-
-    await login(page, "teacher@ascent.demo");
-    await expect(page).toHaveURL(/\/teacher$/);
-    await page.goto("/admin");
-    await expect(page).toHaveURL(/\/teacher$/);
-    await logout(page);
-
-    await login(page, "admin@ascent.demo");
+test("the office is home until the administrator signs out", async ({ page }) => {
+  await login(page, "admin@ascent.demo");
+  for (const path of ["/", "/login"]) {
+    await page.goto(path);
     await expect(page).toHaveURL(/\/admin$/);
-  });
-
-  test("a new student joins a class with its code", async ({ page }) => {
-    const email = `new-${Date.now()}@example.test`;
-    await page.goto("/register?code=DEMO27");
-    await page.getByLabel("Name").fill("Nia Newcomer");
-    await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password").fill(`${DEMO_PASSWORD}-x`);
-    await page.getByRole("button", { name: /create account|join/i }).click();
-    await expect(page).toHaveURL(/\/student$/);
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  });
-
-  test("files are only downloadable by people who may open them", async ({ request }) => {
-    const res = await request.get("/api/files/00000000-0000-4000-8000-000000000000");
-    expect(res.status()).toBe(401);
-  });
+    await expect(page.getByRole("heading", { level: 1, name: "Agent World" })).toBeVisible();
+  }
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /Agent World/);
+  await page.getByRole("link", { name: "Administrators" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Administrators" })).toBeVisible();
+  await logout(page);
+  await page.goto("/admin/users");
+  await expect(page).toHaveURL(/\/login$/);
 });

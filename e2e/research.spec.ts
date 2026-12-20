@@ -3,11 +3,10 @@ import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 import { login } from "./helpers";
 
-test("only administrators can open research pages", async ({ page }) => {
-  await login(page, "teacher@ascent.demo");
+test("research pages require sign-in", async ({ page }) => {
   for (const route of ["tasks", "reports", "resources", "performance"]) {
     await page.goto("/admin/" + route);
-    await expect(page).toHaveURL(/\/teacher$/);
+    await expect(page).toHaveURL(/\/login$/);
   }
 });
 

@@ -1,5 +1,5 @@
 // Calendar-date helpers on 'YYYY-MM-DD' strings. All math is done in UTC so a
-// date never shifts with the server's or the student's timezone.
+// date never shifts with the server's or the user's timezone.
 
 export type ISODate = string; // 'YYYY-MM-DD'
 

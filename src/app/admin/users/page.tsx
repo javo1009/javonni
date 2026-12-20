@@ -39,7 +39,6 @@ export default async function UsersPage({
   const pageRaw = Number(one(sp.page));
   const list = await listUsers(db, actor, {
     q,
-    role: "admin",
     status,
     page: Number.isFinite(pageRaw) ? pageRaw : 1,
   });
