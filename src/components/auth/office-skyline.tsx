@@ -1,7 +1,7 @@
 /** Architectural illustration of the office. No activity or usage data is shown before sign-in. */
 export function OfficeSkyline() {
   return (
-    <svg viewBox="0 0 640 500" aria-hidden className="mx-auto mb-6 max-h-[57vh] w-full max-w-2xl">
+    <svg viewBox="0 -28 640 528" aria-hidden className="mx-auto mb-6 max-h-[57vh] w-full max-w-2xl">
       <defs>
         <pattern id="grid" width="80" height="40" patternUnits="userSpaceOnUse">
           <path d="M0 20 40 0 80 20 40 40Z" fill="none" stroke="#68bacd" strokeOpacity=".24" />
