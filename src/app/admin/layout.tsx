@@ -10,6 +10,10 @@ export const metadata: Metadata = {
 
 const NAV: NavItem[] = [
   { href: "/admin", label: "Office", exact: true, alias: "/admin/agents/world" },
+  { href: "/admin/tasks", label: "Tasks" },
+  { href: "/admin/reports", label: "Reports" },
+  { href: "/admin/performance", label: "Performance" },
+  { href: "/admin/resources", label: "Resources" },
   { href: "/admin/agents", label: "Agents", exact: true },
   { href: "/admin/users", label: "Administrators" },
 ];

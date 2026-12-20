@@ -1,5 +1,5 @@
 import { alias } from "drizzle-orm/pg-core";
-import { count, desc, eq, ne, sql } from "drizzle-orm";
+import { count, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { adoptedRepos, agentMemories, agentMessages, agentProviderState, agents, auditLog } from "@/db/schema";
 import * as failover from "@/domain/agents/failover";
 import * as gamification from "@/domain/agents/gamification";
@@ -189,6 +189,7 @@ export async function getOverview(
     .from(agentMessages)
     .leftJoin(from, eq(agentMessages.fromAgentId, from.id))
     .leftJoin(to, eq(agentMessages.toAgentId, to.id))
+    .where(isNull(agentMessages.assignmentId))
     .orderBy(desc(agentMessages.createdAt), desc(agentMessages.id))
     .limit(OVERVIEW_MESSAGES);
   const recentMessages: MessageView[] = msgRows.map((m) => ({

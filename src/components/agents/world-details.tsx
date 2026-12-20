@@ -1,6 +1,7 @@
 "use client";
 
 import { BookOpen, ClipboardCheck, GraduationCap, History, Trophy } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { Badge, Card, Eyebrow, ProgressBar, Select } from "@/components/ui";
 import { progressInLevel } from "@/domain/agents/gamification";
@@ -54,6 +55,12 @@ function Tasks({ tasks, refresh }: { tasks: WorldSnapshot["detail"]["tasks"]; re
               <time dateTime={task.at} className="text-xs text-ink-2">{inTashkent(task.at)}</time>
               {task.error && <Badge tone="risk">Confirmed error</Badge>}
             </div>
+            {task.assignment && (
+              <Link href={`/admin/tasks?q=${task.assignment.id}`} prefetch={false}
+                className="block font-semibold text-link [overflow-wrap:anywhere] hover:underline">
+                {task.assignment.title}
+              </Link>
+            )}
             <p className="max-h-36 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
               {task.answer ?? "Answer unavailable"}
             </p>

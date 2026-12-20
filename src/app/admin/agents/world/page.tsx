@@ -10,10 +10,12 @@ import { getWorld } from "@/services/agents/world";
 export const metadata: Metadata = { title: "Agent World" };
 export const maxDuration = 60;
 
-export default async function WorldPage() {
+export default async function WorldPage({ searchParams }: {
+  searchParams: Promise<{ agent?: string }>;
+}) {
   const { actor, db, user } = await adminContext();
   const overview = await getOverview(db, actor, createRuntimeDeps(db));
-  const initial = await getWorld(db, actor);
+  const initial = await getWorld(db, actor, (await searchParams).agent);
 
   return (
     <>
@@ -26,7 +28,7 @@ export default async function WorldPage() {
           </a>
         }
       />
-      <World initial={initial} demo={process.env.AGENTS_FAKE_PROVIDER === "1"}>
+      <World key={initial.detail.agentId} initial={initial} demo={process.env.AGENTS_FAKE_PROVIDER === "1"}>
         <AgentConversation messages={overview.recentMessages} timeZone={user.timezone} />
       </World>
     </>

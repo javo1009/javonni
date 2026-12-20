@@ -1,6 +1,7 @@
 import { XP_EVENTS, awardXp, canSpawn } from "@/domain/agents/gamification";
 import { findChildByName } from "@/domain/agents/hierarchy";
 import { buildSearchUrl, parseSearchResponse, pickRepo, type TrendingRepo } from "@/domain/agents/trending";
+import { isPublicRepo } from "@/domain/agents/research";
 import { DEFAULT_LIMITS, type AgentNode } from "@/domain/agents/types";
 import { runAgentTask, type RuntimeDeps } from "./runtime";
 
@@ -68,6 +69,9 @@ async function githubGet(
     res = await fetchImpl(url, {
       headers: githubHeaders(accept, token),
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
     });
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
@@ -76,10 +80,29 @@ async function githubGet(
   return res;
 }
 
+/** Stop downloading after a bounded prefix even when no Content-Length is available. */
+async function readPrefix(res: Response, limit: number): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let result = "";
+  try {
+    while (result.length < limit) {
+      const { done, value } = await reader.read();
+      if (done) return result + decoder.decode();
+      result += decoder.decode(value.subarray(0, 4 * limit), { stream: true });
+    }
+    // A UTF-16 boundary can bisect an emoji.
+    return result.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "");
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
 /** GitHub's own explanation (JSON `message`), shortened and with secrets removed. */
 async function githubMessage(res: Response, token?: string): Promise<string> {
   try {
-    const body = (await res.text()).slice(0, 2000);
+    const body = await readPrefix(res, 2000);
     const m = (JSON.parse(body) as { message?: unknown }).message;
     return typeof m === "string" ? redactSecrets(m, token).replace(/\s+/g, " ").slice(0, 160) : "";
   } catch {
@@ -125,27 +148,31 @@ async function searchTrending(
   return parseSearchResponse(json);
 }
 
-const REPO_NAME_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-
 /** Raw README text, capped. Missing README (404) is not an error. */
-async function fetchReadme(
+export async function fetchReadme(
   fetchImpl: typeof fetch,
-  repo: TrendingRepo,
-  token: string | undefined,
+  fullName: string,
+  token?: string,
 ): Promise<string> {
-  if (!REPO_NAME_RE.test(repo.fullName)) {
+  if (!isPublicRepo(fullName)) {
     throw new Error("Refusing to fetch a README for an unexpected repository name.");
   }
   const res = await githubGet(
     fetchImpl,
-    `${GITHUB_API}/repos/${repo.fullName}/readme`,
+    `${GITHUB_API}/repos/${fullName}/readme`,
     "application/vnd.github.raw",
     token,
     "fetching the README",
   );
-  if (res.status === 404) return "";
-  if (!res.ok) await failFromStatus(res, "fetching the README", token);
-  return (await res.text()).slice(0, README_CHAR_CAP);
+  if (!res.ok) {
+    try {
+      if (res.status === 404) return "";
+      await failFromStatus(res, "fetching the README", token);
+    } finally {
+      if (!res.bodyUsed) await res.body?.cancel();
+    }
+  }
+  return readPrefix(res, README_CHAR_CAP);
 }
 
 /**
@@ -242,7 +269,7 @@ async function run(deps: RuntimeDeps, opts: AdoptionOptions): Promise<AdoptionRe
   // Dry run stops here: no README fetch, no LLM call, no writes.
   if (opts.dryRun) return { status: "dry-run", repo };
 
-  const readme = await fetchReadme(fetchImpl, repo, token);
+  const readme = await fetchReadme(fetchImpl, repo.fullName, token);
   const scout = await ensureScout(deps);
   const { reply } = await runAgentTask(deps, scout.id, buildScoutPrompt(repo, readme), {
     source: "weekly-trending",

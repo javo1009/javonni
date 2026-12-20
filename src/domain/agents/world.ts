@@ -4,7 +4,10 @@ export const ACADEMY_XP = 5;
 export type WorldKind = "reading" | "working" | "studying" | "delegating" | "completed" | "interrupted" |
   "passed" | "retry" | "spawned" | "retired" | "lesson" | "error";
 
+type Assignment = { id: string; title: string };
+
 export type WorldAgent = AgentNode & {
+  assignmentId: string | null;
   state: "idle" | "working" | "reading" | "delegating" | "studying";
   tasks: number;
   errors: number;
@@ -15,6 +18,7 @@ export type WorldEvent = {
   id: number;
   agentId: string;
   targetId: string | null;
+  assignment: Assignment | null;
   kind: WorldKind;
   at: string;
   name: string;
@@ -22,6 +26,7 @@ export type WorldEvent = {
 
 export type WorldSnapshot = {
   day: string;
+  assignment: Assignment | null;
   agents: WorldAgent[];
   events: WorldEvent[];
   reviews: {
@@ -35,7 +40,7 @@ export type WorldSnapshot = {
   lessonCount: number;
   detail: {
     agentId: string;
-    tasks: { id: string; at: string; answer: string | null; error: string | null }[];
+    tasks: { id: string; assignment: Assignment | null; at: string; answer: string | null; error: string | null }[];
     memories: { kind: string; content: string; source: string; at: string }[];
   };
 };

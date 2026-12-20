@@ -5,7 +5,12 @@ import { classifyError, cooldownUntil } from "@/domain/agents/failover";
 import { ProviderHttpError, type LlmRequest } from "@/domain/agents/types";
 import { mapCliFailure, parseResetMs, resetLoginState } from "../providers/cli-common";
 import { buildClaudeArgs, createClaudeCliProvider, parseClaudeOutput } from "../providers/claude-cli";
-import { buildCodexArgs, createCodexCliProvider, parseCodexOutput } from "../providers/codex-cli";
+import {
+  buildCodexArgs,
+  createCodexCliProvider,
+  createResearchCodexProvider,
+  parseCodexOutput,
+} from "../providers/codex-cli";
 import {
   CliRunError,
   Semaphore,
@@ -639,6 +644,72 @@ describe("codex CLI adapter", () => {
     const err = (await c.provider.complete(REQ).catch((e) => e)) as ProviderHttpError;
     expect(err.status).toBe(0);
     expect(err.body).toBe("codex CLI not found");
+  });
+});
+
+describe("research Codex CLI", () => {
+  const signedIn: Behavior = { kind: "reply", stderr: "Logged in using ChatGPT\n" };
+  const message = { type: "item.completed", item: { type: "agent_message", text: "research" } };
+  function setup(behavior: (n: number) => Behavior) {
+    const sp = fakeSpawner(behavior);
+    const deps = { run: runWith(sp.spawnImpl), find: () => "/bin/codex" };
+    const provider = createResearchCodexProvider({ ...SECRET_ENV, CODEX_API_KEY: "test-key" }, deps);
+    return { provider, records: sp.records, deps };
+  }
+
+  it("requires a ChatGPT login independently of the chat login cache", async () => {
+    const { provider, records, deps } = setup(() => ({ kind: "reply", stderr: "Logged in using an API key" }));
+    expect(await createCodexCliProvider({}, deps).checkLogin?.()).toBe(true);
+    expect(await provider.checkLogin?.()).toBe(false);
+    await expect(provider.complete(REQ)).rejects.toMatchObject({ status: 401 });
+    for (const record of records) {
+      expect(record.args).toEqual(["login", "status"]);
+      expect(record.stdin).toBe("");
+      expect(record.opts.env).not.toHaveProperty("CODEX_API_KEY");
+      expect(record.opts.env).not.toHaveProperty("OPENAI_API_KEY");
+    }
+  });
+
+  it("rechecks authorization at execution even if the worker just polled", async () => {
+    const { provider, records } = setup((n) => n === 0 ? signedIn : { kind: "reply", code: 1 });
+    expect(await provider.checkLogin?.()).toBe(true);
+    await expect(provider.complete(REQ)).rejects.toMatchObject({ status: 401 });
+    expect(records.every((record) => record.stdin === "")).toBe(true);
+  });
+
+  it("uses a restricted ephemeral session and distinguishes reported usage from estimates", async () => {
+    const usage = { type: "turn.completed", usage: { input_tokens: 50, output_tokens: 4 } };
+    const { provider, records } = setup((n) =>
+      n % 2 === 0 ? signedIn : { kind: "reply", stdout: n === 1 ? jsonl(message, usage) : jsonl(message) },
+    );
+    expect(await provider.complete(REQ)).toMatchObject({ inputTokens: 50, outputTokens: 4, estimated: false });
+    expect(await provider.complete(REQ)).toMatchObject({ outputTokens: 2, estimated: true });
+    const record = records[1];
+    expect(record.args).toEqual(expect.arrayContaining(["--ephemeral", "--ignore-user-config", "read-only"]));
+    expect(record.args).toContain('web_search="disabled"');
+    for (const feature of [
+      "shell_tool", "unified_exec", "code_mode_host", "browser_use", "computer_use",
+      "apps", "plugins", "hooks", "multi_agent",
+    ]) {
+      expect(record.args[record.args.indexOf(feature) - 1]).toBe("--disable");
+    }
+    expect(record.stdin).toContain("SECRET-PROMPT-MARKER");
+    expect(JSON.stringify(record.opts.env)).not.toMatch(/test-key|sk-|ghp_|super-session|postgres/);
+  });
+
+  it("rejects tool events even if the CLI returns a final message", async () => {
+    const tool = { type: "item.started", item: { type: "command_execution" } };
+    const { provider } = setup((n) => n === 0 ? signedIn : { kind: "reply", stdout: jsonl(tool, message) });
+    await expect(provider.complete(REQ)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("discards diagnostics when the login expires and marks the session unavailable", async () => {
+    const failure = { type: "turn.failed", error: { message: "401 unauthorized Secret research material" } };
+    const { provider } = setup((n) => n === 0 ? signedIn : { kind: "reply", stdout: jsonl(message, failure) });
+    await expect(provider.complete(REQ)).rejects.toMatchObject({ status: 401, body: provider.loginHint });
+    expect(provider.needsLogin?.()).toBe(true);
+    // The worker can distinguish a rejected token from signing out and back in.
+    expect(await provider.checkLogin?.()).toBe(true);
   });
 });
 

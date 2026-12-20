@@ -169,9 +169,10 @@ export function cachedLoginCheck(
   nowMs: number,
   runCheck: () => Promise<{ exitCode: number; stdout: string; stderr: string }>,
   parse: (r: { exitCode: number; stdout: string; stderr: string }) => boolean | null,
+  refresh = false,
 ): Promise<boolean | null> {
   const hit = loginChecks.get(label.cli);
-  if (hit && nowMs - hit.at < LOGIN_CHECK_TTL_MS) return hit.value;
+  if (!refresh && hit && nowMs - hit.at < LOGIN_CHECK_TTL_MS) return hit.value;
   const value = runCheck()
     .then(parse)
     .catch(() => null)

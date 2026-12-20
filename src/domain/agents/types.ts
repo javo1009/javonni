@@ -39,6 +39,8 @@ export type MemoryItem = {
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 export type LlmRequest = {
+  /** A stable workflow step for background usage accounting and recovery. */
+  researchStage?: string;
   tier: Tier;
   system: string;
   messages: ChatMessage[];
@@ -49,6 +51,8 @@ export type LlmResponse = {
   text: string;
   inputTokens: number;
   outputTokens: number;
+  /** True when token counts were estimated from text length. */
+  estimated?: boolean;
   provider: ProviderId;
   model: string;
 };

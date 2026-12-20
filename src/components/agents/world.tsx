@@ -1,6 +1,7 @@
 "use client";
 
 import { Activity, Archive, ArrowUpRight, Clock3, Users, Zap } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { Badge, Card, CardBody, CardHeader, Eyebrow } from "@/components/ui";
 import type { WorldEvent, WorldSnapshot } from "@/domain/agents/world";
@@ -103,6 +104,7 @@ function ActivityFeed({ world, onSelect }: { world: WorldSnapshot; onSelect: Sel
                   </button>{" "}
                   <span className={event.kind === "error" ? "text-risk" : undefined}>{activity[event.kind]}</span>
                   {event.kind === "delegating" && target && <> to <strong>{target.name}</strong></>}
+                  {event.assignment && <> · {event.assignment.title}</>}
                 </span>
               </li>
             );
@@ -122,8 +124,9 @@ function Reviews({ world, onSelect }: { world: WorldSnapshot; onSelect: SelectAg
           <Clock3 aria-hidden size={16} /> Midnight in Tashkent
         </p>
         <p className="text-ink-2">
-          The sub-agent with the most confirmed errors retires. A new agent takes the same role and learns the shared lessons.
-          On error-free days everyone stays.
+          The specialist with the most confirmed errors in chat and weekly work retires. A successor inherits the shared lessons.
+          Everyone stays on error-free days. Queued research only affects the{" "}
+          <Link href="/admin/performance" className="text-link underline">retirement simulation</Link>.
         </p>
         {world.reviews.length === 0 ? (
           <p className="border-t border-border pt-3 text-ink-2">No daily reviews yet.</p>
@@ -185,6 +188,23 @@ export function World({ initial, demo, children }: { initial: WorldSnapshot; dem
             <span className="inline-flex items-center gap-1.5"><Zap aria-hidden size={16} className="text-warn" />{working} working</span>
           </div>
         </div>
+        {world.assignment && (
+          <div className="space-y-1 border-t border-border bg-surface-2 px-4 py-3 text-sm sm:px-5">
+            <Eyebrow>Research in progress</Eyebrow>
+            <Link href={`/admin/tasks?q=${world.assignment.id}`}
+              className="font-semibold text-link [overflow-wrap:anywhere] hover:underline">
+              {world.assignment.title} <ArrowUpRight aria-hidden size={14} className="inline" />
+            </Link>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
+              {world.agents.filter((a) => a.assignmentId === world.assignment?.id).map((agent) => (
+                <button key={agent.id} onClick={() => inspect(agent.id)}
+                  className="text-left [overflow-wrap:anywhere] hover:underline">
+                  <strong>{agent.name}</strong> · {agent.state}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <Office agents={world.agents} events={world.events} selectedId={selectedId} onSelect={inspect} />
         <ActivityFeed world={world} onSelect={inspect} />
       </Card>

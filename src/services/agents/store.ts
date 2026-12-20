@@ -44,7 +44,7 @@ export const toMemoryItem = (r: MemoryRow): MemoryItem => ({
 });
 
 /** Drizzle implementation of the agent runtime's persistence boundary. */
-export function createDbStore(db: Db, maxTotalAgents = DEFAULT_LIMITS.maxTotalAgents): AgentStore {
+export function createDbStore(db: Db, maxTotalAgents = DEFAULT_LIMITS.maxTotalAgents, assignmentId?: string): AgentStore {
   // The root is the only row with a null parent (agents_single_root_uq).
   const findRoot = async (): Promise<AgentNode | null> => {
     const [row] = await db.select().from(agents).where(isNull(agents.parentId));
@@ -52,7 +52,7 @@ export function createDbStore(db: Db, maxTotalAgents = DEFAULT_LIMITS.maxTotalAg
   };
 
   return {
-    world: createWorldRecorder(db),
+    world: createWorldRecorder(db, assignmentId),
     async incrementProgress(agentId, amount) {
       await db.transaction((tx) => addProgress(tx, agentId, amount));
     },
@@ -101,7 +101,7 @@ export function createDbStore(db: Db, maxTotalAgents = DEFAULT_LIMITS.maxTotalAg
         if (!decision.ok) throw new Error(decision.reason);
         const [row] = await tx.insert(agents).values(input).returning();
         await inheritLessons(tx, row.id);
-        await tx.insert(agentEvents).values({ agentId: row.id, kind: "spawned" });
+        await tx.insert(agentEvents).values({ agentId: row.id, assignmentId, kind: "spawned" });
         return toAgentNode(row);
       });
     },
@@ -135,6 +135,7 @@ export function createDbStore(db: Db, maxTotalAgents = DEFAULT_LIMITS.maxTotalAg
 
     async logMessage(msg) {
       await db.insert(agentMessages).values({
+        assignmentId,
         taskId: msg.taskId,
         fromAgentId: msg.fromAgentId,
         toAgentId: msg.toAgentId,

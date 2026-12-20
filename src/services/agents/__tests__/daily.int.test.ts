@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { agentErrors, agentEvents, agents, agentTurns, dailyReviews, sharedLessons } from "@/db/schema";
+import { agentErrors, agentEvents, agents, agentTurns, dailyReviews, researchAssignments, sharedLessons } from "@/db/schema";
 import { canSpawn } from "@/domain/agents/gamification";
 import { DEFAULT_LIMITS } from "@/domain/agents/types";
 import { createTestDb, type TestDb } from "@/test/db";
-import { reviewDaily } from "../daily";
+import { makeActor } from "@/test/seed";
+import { reviewDaily, simulateResearchReview } from "../daily";
 import { createDbStore } from "../store";
 
 const midnight = new Date("2027-02-01T19:00:00.000Z"); // Feb 2, 00:00 in Tashkent
@@ -29,9 +30,9 @@ function create(name: string, parentId = rootId) {
   });
 }
 
-async function complete(agentId: string, error: boolean, createdAt = before) {
+async function complete(agentId: string, error: boolean, createdAt = before, assignmentId?: string) {
   const taskId = randomUUID();
-  await t.db.insert(agentEvents).values({ kind: "completed", agentId, createdAt, taskId });
+  await t.db.insert(agentEvents).values({ kind: "completed", agentId, createdAt, taskId, assignmentId });
   if (error) await t.db.insert(agentErrors).values({ taskId, agentId, lessonId, kind: "protocol", createdAt });
 }
 
@@ -124,4 +125,31 @@ describe("daily review", () => {
     expect(await t.db.select().from(dailyReviews)).toHaveLength(0);
     expect(await reviewDaily(t.db, expiresAt)).toMatchObject({ reviews: [{ retiredId: agent.id }] });
   });
+});
+
+it("simulates research separately across the Tashkent boundary without retiring the pilot team", async () => {
+  const admin = await makeActor(t.db, "research@world.test", "admin");
+  const [{ id }] = await t.db.insert(researchAssignments).values({
+    createdBy: admin.id, title: "Research", instructions: "Check dates",
+  }).returning();
+  const analyst = await create("Analyst");
+  const scout = await create("Scout");
+  await complete(scout.id, true);
+  await complete(analyst.id, false);
+  await complete(rootId, true, before, id);
+  await t.db.insert(agentEvents).values({
+    kind: "interrupted", agentId: analyst.id, taskId: randomUUID(), assignmentId: id, createdAt: before,
+  });
+  expect(await simulateResearchReview(t.db, before)).toEqual({ day: "2027-02-01", candidate: null });
+
+  await complete(analyst.id, true, before, id);
+  await complete(analyst.id, true, before, id);
+  await complete(analyst.id, false, before, id);
+  expect(await simulateResearchReview(t.db, before)).toEqual({
+    day: "2027-02-01", candidate: { id: analyst.id, name: analyst.name, errors: 2, tasks: 3 },
+  });
+  expect(await simulateResearchReview(t.db, midnight)).toEqual({ day: "2027-02-02", candidate: null });
+  expect(await t.db.select().from(dailyReviews)).toHaveLength(0);
+  expect(await reviewDaily(t.db, midnight)).toMatchObject({ reviews: [{ retiredId: scout.id, errors: 1, tasks: 1 }] });
+  expect(await createDbStore(t.db).getAgent(analyst.id)).toMatchObject({ status: "active" });
 });

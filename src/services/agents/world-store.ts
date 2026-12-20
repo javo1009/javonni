@@ -42,7 +42,12 @@ type Incident = {
 
 // Caller holds lockWorld. Repeated mistakes count per task, while the same
 // lesson is distributed and tested just once, even across generations.
-export async function recordError(tx: Tx, incident: Incident, draft: ReturnType<typeof lessonDraft>) {
+export async function recordError(
+  tx: Tx,
+  incident: Incident,
+  draft: ReturnType<typeof lessonDraft>,
+  assignmentId: string | null,
+) {
   const [existing] = await tx.select({ id: agentErrors.id }).from(agentErrors)
     .where(eq(agentErrors.taskId, incident.taskId));
   if (existing) return false;
@@ -50,14 +55,14 @@ export async function recordError(tx: Tx, incident: Incident, draft: ReturnType<
   const lesson = created ?? (await tx.select().from(sharedLessons).where(eq(sharedLessons.content, draft.content)))[0];
   await tx.insert(agentErrors).values({ ...incident, lessonId: lesson.id });
   const { agentId, taskId } = incident;
-  await tx.insert(agentEvents).values({ agentId, taskId, kind: "error" });
+  await tx.insert(agentEvents).values({ assignmentId, agentId, taskId, kind: "error" });
   if (created) {
     await tx.execute(sql`
       insert into agent_memories (agent_id, lesson_id, kind, content, importance, source)
       select id, ${lesson.id}::uuid, 'lesson', ${lesson.content}, 5, 'academy'
       from agents where status = 'active' on conflict (agent_id, lesson_id) do nothing
     `);
-    await tx.insert(agentEvents).values({ agentId, taskId, kind: "lesson" });
+    await tx.insert(agentEvents).values({ assignmentId, agentId, taskId, kind: "lesson" });
   }
   return true;
 }
@@ -69,7 +74,7 @@ export type Quiz = {
   correct: "A" | "B";
 };
 
-export function createWorldRecorder(db: Db) {
+export function createWorldRecorder(db: Db, assignmentId?: string) {
   const currentTurn = new AsyncLocalStorage<string>();
   return {
     async withTurn<T>(deadlineMs: number, run: () => Promise<T>): Promise<T> {
@@ -90,14 +95,14 @@ export function createWorldRecorder(db: Db) {
     },
 
     async event(taskId: string, agentId: string, kind: WorldKind, targetId?: string) {
-      await db.insert(agentEvents).values({ turnId: currentTurn.getStore(), taskId, agentId, kind, targetId });
+      await db.insert(agentEvents).values({ assignmentId, turnId: currentTurn.getStore(), taskId, agentId, kind, targetId });
     },
 
     async complete(taskId: string, agentId: string, violation: keyof typeof rules | null) {
       await db.transaction(async (tx) => {
         if (violation) await lockWorld(tx);
-        await tx.insert(agentEvents).values({ turnId: currentTurn.getStore(), taskId, agentId, kind: "completed" });
-        if (violation) await recordError(tx, { taskId, agentId, kind: violation }, rules[violation]);
+        await tx.insert(agentEvents).values({ assignmentId, turnId: currentTurn.getStore(), taskId, agentId, kind: "completed" });
+        if (violation) await recordError(tx, { taskId, agentId, kind: violation }, rules[violation], assignmentId ?? null);
       });
     },
 
@@ -128,7 +133,7 @@ export function createWorldRecorder(db: Db) {
           .onConflictDoNothing().returning({ id: academyAttempts.id });
         if (!added) return false;
         if (passed) await addProgress(tx, agentId, ACADEMY_XP);
-        await tx.insert(agentEvents).values({ taskId, agentId, kind: passed ? "passed" : "retry" });
+        await tx.insert(agentEvents).values({ assignmentId, taskId, agentId, kind: passed ? "passed" : "retry" });
         return passed;
       });
     },
