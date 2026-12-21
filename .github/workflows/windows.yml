@@ -1,0 +1,29 @@
+name: Windows launcher
+on:
+  push:
+    paths:
+      - "Start Agent World*.cmd"
+      - "scripts/local.mjs"
+      - ".github/workflows/windows.yml"
+      - "package-lock.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PW_CHROMIUM_PATH: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install and verify sign-in and worker
+        shell: cmd
+        run: call "Start Agent World.cmd" --check
+      - name: Reopen the same workspace
+        shell: cmd
+        run: call "Start Agent World.cmd" --check

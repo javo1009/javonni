@@ -48,5 +48,8 @@
     "typescript": "^5",
     "vitest": "^5.0.3"
   },
-  "description": "Agent World — workspace for autonomous research teams"
+  "description": "Agent World — workspace for autonomous research teams",
+  "optionalDependencies": {
+    "@embedded-postgres/windows-x64": "16.16.0-beta.19"
+  }
 }

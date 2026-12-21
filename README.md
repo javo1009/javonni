@@ -2,6 +2,18 @@
 
 Agent World is a private workspace for managing an AI team. Talk to the Super Agent, watch specialists work in the office, queue research and review the evidence behind a report. The web app and background worker share PostgreSQL, so research can continue after you close the browser.
 
+## Windows 10/11 x64
+
+1. Extract the entire ZIP to a short, writable path such as `C:\Users\you\AgentWorld`.
+2. Double-click **Start Agent World.cmd**. The first launch needs internet access to download a checksum-verified portable Node.js and install dependencies, including PostgreSQL 16. Allow several minutes for setup.
+3. Sign in at [the local office](http://127.0.0.1:3000/login) with `admin@ascent.demo` and `ascent-demo-2027`. This isolated demo uses scripted answers. Keep private information out of it.
+
+Leave the terminal open while the web app and worker run. Press **Ctrl+C** there to stop them. Run the same file again to reopen your workspace. The database and private keys stay in `%LOCALAPPDATA%\AgentWorld` across updates. Keep that directory private. Use one launcher at a time. The web app and database listen only on this computer.
+
+For live research, install the [Codex CLI](https://developers.openai.com/codex/windows/), sign in with ChatGPT using `codex login`, then open **Start Agent World Codex.cmd**. Set `AGENTS_CODEX_BIN` to the full path of the native `codex.exe` if detection fails. At first launch choose a local password for `admin@agentworld.local`. This workspace has its own database and uses your Codex allowance. Messages and queued research can send source material to Codex.
+
+If Windows reports a missing runtime DLL or error `0xc0000135`, install the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). If a port is busy, check for another copy using port 3000, 55435 (demo) or 55436 (Codex).
+
 ## Quick start
 
 Use Node.js 22, npm and PostgreSQL 16. For an isolated local demo, start a disposable database with Docker or supply your own database URL.
